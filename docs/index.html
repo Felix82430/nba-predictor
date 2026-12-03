@@ -95,6 +95,10 @@
     </div>
 
     <div id="sec-games" class="sec active">
+      <div class="box" style="padding:8px 11px;font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.6;">
+        <div><strong style="color:#e2e8f0;">📖 一眼看懂：</strong>卡片左侧竖条 <span style="color:#4ade80;font-weight:700;">🟢绿灯</span>=模型与盘口共识(优先看) ｜ <span style="color:#fbbf24;font-weight:700;">🟡黄灯</span>=轻度分歧或球星出战成疑 ｜ <span style="color:#f87171;font-weight:700;">🔴红灯</span>=看法打架/异常变盘(建议跳过)</div>
+        <div><strong style="color:#fde047;">🟨 金黄亮框：</strong>代表<strong style="color:#fde047;">高优势精选盘口</strong>（<strong style="color:#7dd3fc;">💎让分精选</strong>=模型与庄家差≥2.8分 ｜ <strong style="color:#fb923c;">🔥大小分精选</strong>=差≥4.0分）；灰框为常规参考，全部严格 2 选 1 单选。</div>
+      </div>
       <div class="bar" id="filterBar">
         <button class="chip active" data-st="SCHEDULED" onclick="setStatus('SCHEDULED', this)">即将开赛</button>
         <button class="chip" data-st="FINISHED" onclick="setStatus('FINISHED', this)">近期完场</button>
@@ -291,8 +295,8 @@
               </div>
               <div class="tri-grid">
                 <div class="tri-box"><span>① 独赢单选</span><strong>${mlSide}${mlOdd?` @${mlOdd.toFixed(2)}`:''}</strong><span style="color:#4ade80;">胜率 ${mlProb}</span></div>
-                <div class="tri-box ${c.is_spread_play?'elite':''}"><span>② 让分单选 ${c.is_spread_play?'💎':''}</span><strong>${spTxt}</strong><span style="color:var(--blue);">${p.spread_prob?`${(p.spread_prob*100).toFixed(0)}% (差+${(p.spread_edge||0).toFixed(1)})`:'-'}</span></div>
-                <div class="tri-box ${c.is_total_play?'elite':''}"><span>③ 大小分 ${c.is_total_play?'🔥':''}</span><strong>${ouTxt}</strong><span style="color:#fb923c;">${p.total_prob?`${(p.total_prob*100).toFixed(0)}% (差+${(p.total_edge||0).toFixed(1)})`:'-'}</span></div>
+                <div class="tri-box ${c.is_spread_play?'elite':''}"><span style="${c.is_spread_play?'color:#fde047;font-weight:700;':''}">${c.is_spread_play?'② 💎 让分精选':'② 让分参考'}</span><strong>${spTxt}</strong><span style="color:var(--blue);">${p.spread_prob?`${(p.spread_prob*100).toFixed(0)}% (差+${(p.spread_edge||0).toFixed(1)})`:'-'}</span></div>
+                <div class="tri-box ${c.is_total_play?'elite':''}"><span style="${c.is_total_play?'color:#fde047;font-weight:700;':''}">${c.is_total_play?'③ 🔥 大小分精选':'③ 大小分参考'}</span><strong>${ouTxt}</strong><span style="color:#fb923c;">${p.total_prob?`${(p.total_prob*100).toFixed(0)}% (差+${(p.total_edge||0).toFixed(1)})`:'-'}</span></div>
               </div>
               <div class="pill-row">
                 <span style="font-size:11px;color:var(--muted);">胜分差前2:</span>
