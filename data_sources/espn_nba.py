@@ -16,7 +16,7 @@ import pandas as pd
 from scipy.optimize import brentq
 
 from config import CACHE_DIR, ensure_dirs
-from data_sources.nba_players_cn import is_known_star, player_to_cn, pos_to_cn, status_to_cn
+from data_sources.nba_players_cn import is_known_star, player_to_cn, pos_to_cn, status_to_cn, translate_injury_detail
 from data_sources.nba_teams import get_team_info, normalize_abbr
 
 ESPN_NBA_BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
@@ -285,6 +285,21 @@ def fetch_nba_game_summary(event_id: str) -> Dict[str, Any]:
             jersey = str(ath.get("jersey") or "").strip()
             pos = str((ath.get("position") or {}).get("abbreviation") or "").strip()
             st_raw = str(p.get("status") or "").strip()
+            inj_date_raw = str(p.get("date") or "").strip()
+            days_injured = 0
+            if inj_date_raw:
+                try:
+                    idt = datetime.fromisoformat(inj_date_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+                    days_injured = max(0, int((datetime.now(timezone.utc) - idt).total_seconds() // 86400))
+                except Exception:
+                    days_injured = 0
+            if days_injured >= 11:
+                freshness = "LONG_TERM"
+            elif days_injured >= 5:
+                freshness = "RECENT"
+            else:
+                freshness = "FRESH"
+            detail_cn = translate_injury_detail(det, str(p.get("shortComment") or ""))
             plist.append(
                 {
                     "name": en_name,
@@ -295,7 +310,11 @@ def fetch_nba_game_summary(event_id: str) -> Dict[str, Any]:
                     "status": st_raw,
                     "status_cn": status_to_cn(st_raw),
                     "is_star": is_known_star(en_name),
+                    "injury_date": inj_date_raw[:10],
+                    "days_injured": days_injured,
+                    "freshness": freshness,
                     "detail": str(det.get("detail") or p.get("shortComment") or ""),
+                    "detail_cn": detail_cn,
                     "return_date": str(det.get("returnDate") or ""),
                 }
             )

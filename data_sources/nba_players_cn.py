@@ -473,6 +473,56 @@ def pos_to_cn(pos: str) -> str:
     return POS_CN.get((pos or "").strip().upper(), pos or "")
 
 
+_SIDE_CN = {"left": "左", "right": "右", "bilateral": "双侧"}
+_TYPE_CN = {
+    "ankle": "脚踝", "calf": "小腿", "knee": "膝盖", "hand": "手掌", "finger": "手指", "thumb": "拇指",
+    "wrist": "手腕", "arm": "手臂", "elbow": "手肘", "shoulder": "肩膀", "back": "背部", "neck": "颈部",
+    "hip": "臀部", "groin": "腹股沟", "hamstring": "腿筋", "quad": "股四头肌", "thigh": "大腿",
+    "foot": "脚部", "toe": "脚趾", "heel": "脚跟", "achilles": "跟腱", "shin": "小腿胫骨",
+    "rib": "肋骨", "chest": "胸部", "abdomen": "腹部", "core": "核心肌群", "head": "头部",
+    "concussion": "脑震荡", "illness": "生病", "flu": "流感", "rest": "轮休", "personal": "个人原因",
+    "knee/": "膝盖", "leg": "腿部", "eye": "眼部", "nose": "鼻部", "jaw": "下巴", "suspension": "禁赛",
+}
+_DETAIL_CN = {
+    "sprain": "扭伤", "strain": "拉伤", "soreness": "酸痛", "fracture": "骨折", "broken": "骨折",
+    "bruise": "挫伤", "contusion": "挫伤", "surgery": "术后康复", "tear": "撕裂", "torn": "撕裂",
+    "inflammation": "发炎", "tendinitis": "肌腱炎", "tightness": "紧绷", "spasms": "痉挛",
+    "swelling": "肿胀", "impingement": "撞击伤", "dislocation": "脱臼", "laceration": "裂伤",
+    "management": "伤病负荷管理", "rehab": "康复中", "rest": "轮休", "personal": "个人事务",
+    "not specified": "伤病",
+}
+
+
+def translate_injury_detail(det: dict, fallback_comment: str = "") -> str:
+    """将 ESPN 伤病 details 字典翻成通俗中文（如 右小腿酸痛 / 右手骨折 / 左脚踝扭伤 / 生病）"""
+    if not isinstance(det, dict):
+        return fallback_comment[:20] if fallback_comment else ""
+    side_raw = str(det.get("side") or "").strip().lower()
+    type_raw = str(det.get("type") or "").strip().lower()
+    d_raw = str(det.get("detail") or "").strip().lower()
+
+    side_zh = _SIDE_CN.get(side_raw, "")
+    type_zh = ""
+    for k, v in _TYPE_CN.items():
+        if k in type_raw:
+            type_zh = v
+            break
+    det_zh = ""
+    for k, v in _DETAIL_CN.items():
+        if k in d_raw:
+            det_zh = v
+            break
+    if type_zh in ("生病", "流感", "轮休", "个人原因", "脑震荡", "禁赛"):
+        return type_zh
+    if type_zh and det_zh and det_zh != "伤病":
+        return f"{side_zh}{type_zh}{det_zh}"
+    if type_zh:
+        return f"{side_zh}{type_zh}伤"
+    if det_zh:
+        return det_zh
+    return ""
+
+
 def format_player_tag(name: str, jersey: str = "", position: str = "", status: str = "") -> str:
     """格式化为：#23 劳里·马尔卡宁 (Lauri Markkanen) · 前锋 · 缺阵"""
     cn = player_to_cn(name)

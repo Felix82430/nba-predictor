@@ -300,7 +300,8 @@ def evaluate_nba_injuries(
 
         pen = 0.0
         role_pen = 0.0
-        star_out: List[str] = []
+        star_fresh_out: List[str] = []
+        star_long_out: List[str] = []
         star_q: List[str] = []
         out_cnt = 0
         q_cnt = 0
@@ -312,6 +313,14 @@ def evaluate_nba_injuries(
             tag = f"#{jersey}{cn_name}" if jersey else cn_name
             st = (p.get("status") or "").lower()
             st_zh = p.get("status_cn") or status_to_cn(st)
+            fresh = str(p.get("freshness") or "FRESH")
+            days_inj = int(p.get("days_injured") or 0)
+            det_cn = str(p.get("detail_cn") or "")
+            det_suffix = f"·{det_cn}" if det_cn else ""
+            # 核心修复：按 DARKO/EPM 行业铁律消除「长期伤号双重扣分」
+            # 突发新伤(<=4天)按 100% 扣分；近期缺阵(5~10天)扣 45%；长期伤号(>=11天已融入第1层战绩)衰减至 10%
+            f_mult = 1.0 if fresh == "FRESH" else (0.45 if fresh == "RECENT" else 0.10)
+
             is_top = bool(top_scorer and name == top_scorer)
             is_star = (name in stars) or bool(p.get("is_star")) or is_known_star(name)
             p["name_cn"] = cn_name
@@ -321,36 +330,44 @@ def evaluate_nba_injuries(
             if any(k in st for k in ("out", "suspension", "suspended")):
                 out_cnt += 1
                 if is_top:
-                    val = 4.2 if top_ppg >= 24.0 else 3.4
-                    pen += val
-                    star_out.append(f"{tag}(头号得分手·{st_zh})")
+                    base_val = 4.0 if top_ppg >= 24.0 else 3.2
+                    pen += base_val * f_mult
+                    if fresh == "LONG_TERM":
+                        star_long_out.append(f"{tag}(长伤已缺{days_inj}天{det_suffix})")
+                    else:
+                        star_fresh_out.append(f"{tag}(🆕突发{st_zh}{det_suffix})")
                 elif is_star:
-                    pen += 1.8
-                    star_out.append(f"{tag}(核心球星·{st_zh})")
+                    pen += 2.2 * f_mult
+                    if fresh == "LONG_TERM":
+                        star_long_out.append(f"{tag}(长伤已缺{days_inj}天{det_suffix})")
+                    else:
+                        star_fresh_out.append(f"{tag}(🆕核心{st_zh}{det_suffix})")
                 else:
-                    role_pen = min(2.0, role_pen + 0.55)
+                    role_pen = min(2.0, role_pen + 0.55 * f_mult)
             elif "doubtful" in st:
                 out_cnt += 1
                 if is_top:
-                    pen += 3.0
-                    star_out.append(f"{tag}(头号得分手·{st_zh})")
+                    pen += 2.8 * f_mult
+                    star_fresh_out.append(f"{tag}(大概率缺阵{det_suffix})")
                 elif is_star:
-                    pen += 1.4
-                    star_out.append(f"{tag}(核心球星·{st_zh})")
+                    pen += 1.6 * f_mult
+                    star_fresh_out.append(f"{tag}(大概率缺阵{det_suffix})")
                 else:
-                    role_pen = min(2.0, role_pen + 0.35)
+                    role_pen = min(2.0, role_pen + 0.35 * f_mult)
             elif any(k in st for k in ("questionable", "day-to-day")):
                 q_cnt += 1
                 if is_top or is_star:
                     pen += 0.8
-                    star_q.append(f"{tag}(核心·{st_zh})")
+                    star_q.append(f"{tag}(核心·{st_zh}{det_suffix})")
 
         total_pen = round(min(6.5, pen + role_pen), 2)
         return {
             "penalty": total_pen,
             "out_count": out_cnt,
             "q_count": q_cnt,
-            "star_out": star_out,
+            "star_out": star_fresh_out + star_long_out,
+            "star_fresh_out": star_fresh_out,
+            "star_long_out": star_long_out,
             "star_questionable": star_q,
             "players": plist[:12],
         }
@@ -361,14 +378,18 @@ def evaluate_nba_injuries(
     has_star_q = bool(h_inj["star_questionable"] or a_inj["star_questionable"])
 
     notes = []
-    if h_inj["star_out"]:
-        notes.append(f"主队伤缺：{'、'.join(h_inj['star_out'])}")
-    if a_inj["star_out"]:
-        notes.append(f"客队伤缺：{'、'.join(a_inj['star_out'])}")
+    if h_inj["star_fresh_out"]:
+        notes.append(f"主队新伤：{'、'.join(h_inj['star_fresh_out'])}")
+    if a_inj["star_fresh_out"]:
+        notes.append(f"客队新伤：{'、'.join(a_inj['star_fresh_out'])}")
     if h_inj["star_questionable"]:
         notes.append(f"⚠️主队临场成疑：{'、'.join(h_inj['star_questionable'])}")
     if a_inj["star_questionable"]:
         notes.append(f"⚠️客队临场成疑：{'、'.join(a_inj['star_questionable'])}")
+    if h_inj["star_long_out"]:
+        notes.append(f"主队长期伤号(已融入战绩)：{'、'.join(h_inj['star_long_out'])}")
+    if a_inj["star_long_out"]:
+        notes.append(f"客队长期伤号(已融入战绩)：{'、'.join(a_inj['star_long_out'])}")
 
     return {
         "injury_delta": delta,

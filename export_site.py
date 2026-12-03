@@ -654,27 +654,31 @@ NBA_HTML = r"""<!DOCTYPE html>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
             <div>
               <strong style="color:#93c5fd;">客队 ${g.away_team_cn}：</strong>
-              <div style="margin-top:4px;display:flex;flex-direction:column;gap:4px;">
+              <div style="margin-top:4px;display:flex;flex-direction:column;gap:5px;">
                 ${aInjs.length ? aInjs.map(x => {
                   const num = x.jersey ? `<span style="display:inline-block;min-width:26px;text-align:center;background:#1e293b;color:#fde047;border:1px solid rgba(250,204,21,.4);border-radius:5px;padding:0 4px;font-weight:800;font-size:11px;margin-right:4px;">#${x.jersey}</span>` : '';
                   const cn = x.name_cn && x.name_cn !== x.name ? `<strong style="color:${x.is_star?'#fde047':'#f1f5f9'};">${x.name_cn}</strong> <span style="color:var(--muted);font-size:11px;">(${x.name})</span>` : `<strong style="color:#f1f5f9;">${x.name}</strong>`;
                   const pos = x.position_cn ? `<span style="color:#94a3b8;font-size:11px;"> · ${x.position_cn}</span>` : '';
+                  const det = x.detail_cn ? `<span style="color:#cbd5e1;font-size:11px;"> · ${x.detail_cn}</span>` : '';
                   const st = x.status_cn || x.status || '';
                   const stColor = st.includes('缺阵') || st.includes('禁赛') ? '#f87171' : '#fbbf24';
-                  return `<div style="line-height:1.4;">${num}${cn}${x.is_star?' ⭐':''}${pos} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span></div>`;
+                  const fr = x.freshness === 'LONG_TERM' ? `<span style="font-size:10px;color:#94a3b8;background:#0f172a;border:1px solid #334155;border-radius:4px;padding:0 4px;margin-left:3px;">⏳长伤${x.days_injured||''}天</span>` : (x.freshness === 'FRESH' ? `<span style="font-size:10px;color:#fca5a5;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);border-radius:4px;padding:0 4px;margin-left:3px;">🆕突发</span>` : '');
+                  return `<div style="line-height:1.45;">${num}${cn}${x.is_star?' ⭐':''}${pos}${det} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span>${fr}</div>`;
                 }).join('') : '<span style="color:var(--muted);">全员健康/无报告</span>'}
               </div>
             </div>
             <div>
               <strong style="color:#fdba74;">主队 ${g.home_team_cn}：</strong>
-              <div style="margin-top:4px;display:flex;flex-direction:column;gap:4px;">
+              <div style="margin-top:4px;display:flex;flex-direction:column;gap:5px;">
                 ${hInjs.length ? hInjs.map(x => {
                   const num = x.jersey ? `<span style="display:inline-block;min-width:26px;text-align:center;background:#1e293b;color:#fde047;border:1px solid rgba(250,204,21,.4);border-radius:5px;padding:0 4px;font-weight:800;font-size:11px;margin-right:4px;">#${x.jersey}</span>` : '';
                   const cn = x.name_cn && x.name_cn !== x.name ? `<strong style="color:${x.is_star?'#fde047':'#f1f5f9'};">${x.name_cn}</strong> <span style="color:var(--muted);font-size:11px;">(${x.name})</span>` : `<strong style="color:#f1f5f9;">${x.name}</strong>`;
                   const pos = x.position_cn ? `<span style="color:#94a3b8;font-size:11px;"> · ${x.position_cn}</span>` : '';
+                  const det = x.detail_cn ? `<span style="color:#cbd5e1;font-size:11px;"> · ${x.detail_cn}</span>` : '';
                   const st = x.status_cn || x.status || '';
                   const stColor = st.includes('缺阵') || st.includes('禁赛') ? '#f87171' : '#fbbf24';
-                  return `<div style="line-height:1.4;">${num}${cn}${x.is_star?' ⭐':''}${pos} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span></div>`;
+                  const fr = x.freshness === 'LONG_TERM' ? `<span style="font-size:10px;color:#94a3b8;background:#0f172a;border:1px solid #334155;border-radius:4px;padding:0 4px;margin-left:3px;">⏳长伤${x.days_injured||''}天</span>` : (x.freshness === 'FRESH' ? `<span style="font-size:10px;color:#fca5a5;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);border-radius:4px;padding:0 4px;margin-left:3px;">🆕突发</span>` : '');
+                  return `<div style="line-height:1.45;">${num}${cn}${x.is_star?' ⭐':''}${pos}${det} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span>${fr}</div>`;
                 }).join('') : '<span style="color:var(--muted);">全员健康/无报告</span>'}
               </div>
             </div>
