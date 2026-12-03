@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>🏀 NBA 篮球量化情报官 · 胜负 / 让分 / 大小分 / 胜分差</title>
+  <style>
+    :root {
+      --bg:#0b0f17; --card:#141b29; --card2:#1b2436; --border:#27344d;
+      --text:#f1f5f9; --muted:#94a3b8; --accent:#f97316; --gold:#facc15;
+      --green:#22c55e; --yellow:#f59e0b; --red:#ef4444; --blue:#38bdf8;
+    }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+    header { position:sticky; top:0; z-index:40; background:rgba(11,15,23,.94); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+    .brand { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .brand h1 { margin:0; font-size:17px; background:linear-gradient(90deg,#fb923c,#facc15); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+    .switch-bar { display:inline-flex; background:#0f172a; border:1px solid var(--border); border-radius:999px; padding:2px; gap:2px; }
+    .switch-btn { text-decoration:none; font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px; color:var(--muted); transition:.15s; }
+    .switch-btn:hover { color:#fff; }
+    .switch-btn.active { background:linear-gradient(135deg,#ea580c,#f97316); color:#fff; box-shadow:0 0 10px rgba(249,115,22,.4); }
+    .sync-tag { font-size:11px; color:var(--muted); }
+    .wrap { max-width:1120px; margin:0 auto; padding:12px 12px 48px; }
+    .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px; }
+    @media(max-width:720px){ .kpis { grid-template-columns:repeat(2,1fr); } }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 12px; }
+    .kpi-lbl { font-size:11px; color:var(--muted); }
+    .kpi-val { font-size:21px; font-weight:800; margin-top:2px; }
+    .kpi-sub { font-size:11px; color:var(--blue); margin-top:2px; }
+    .tabs { display:flex; gap:6px; margin-bottom:12px; overflow-x:auto; }
+    .tab { padding:8px 14px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--muted); font-size:13px; font-weight:700; cursor:pointer; white-space:nowrap; }
+    .tab.active { background:linear-gradient(135deg,#ea580c,#f97316); color:#fff; border-color:transparent; }
+    .sec { display:none; }
+    .sec.active { display:block; }
+    .bar { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; align-items:center; }
+    .chip { padding:5px 11px; border-radius:999px; border:1px solid var(--border); background:var(--card); color:var(--muted); font-size:12px; font-weight:600; cursor:pointer; }
+    .chip.active { background:#1e293b; color:#fff; border-color:var(--accent); }
+    .parlay-wrap { background:linear-gradient(135deg,rgba(234,88,12,.12),rgba(15,23,42,.92)); border:1px solid rgba(249,115,22,.42); border-radius:13px; padding:12px; margin-bottom:14px; }
+    .parlay-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(265px,1fr)); gap:10px; margin-top:8px; }
+    .parlay-card { background:rgba(15,23,42,.88); border:1px solid var(--border); border-radius:10px; padding:10px; }
+    .parlay-leg { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px; padding:5px 7px; border-radius:7px; background:#0b1220; margin-top:5px; cursor:pointer; }
+    .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:10px; }
+    .card { background:var(--card); border:1px solid var(--border); border-left:4px solid var(--accent); border-radius:13px; padding:12px; cursor:pointer; transition:.15s; }
+    .card:hover { border-color:var(--accent); transform:translateY(-1px); }
+    .card.light-GREEN { border-left-color:var(--green); }
+    .card.light-YELLOW { border-left-color:var(--yellow); }
+    .card.light-RED { border-left-color:var(--red); opacity:.92; }
+    .badge { display:inline-flex; align-items:center; gap:3px; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+    .b-east { background:linear-gradient(135deg,#1d4ed8,#2563eb); color:#fff; }
+    .b-west { background:linear-gradient(135deg,#b91c1c,#ea580c); color:#fff; }
+    .b-cup  { background:linear-gradient(135deg,#ca8a04,#eab308); color:#111827; }
+    .b-green { background:rgba(34,197,94,.16); color:#4ade80; border:1px solid rgba(34,197,94,.45); }
+    .b-yellow { background:rgba(245,158,11,.16); color:#fbbf24; border:1px solid rgba(245,158,11,.45); }
+    .b-red { background:rgba(239,68,68,.18); color:#f87171; border:1px solid rgba(239,68,68,.5); }
+    .b-gold { background:rgba(250,204,21,.16); color:#fde047; border:1px solid rgba(250,204,21,.5); }
+    .b-muted { background:#0f172a; color:var(--muted); border:1px solid var(--border); }
+    .matchup { display:flex; justify-content:space-between; align-items:center; gap:6px; margin:8px 0 6px; font-size:16px; font-weight:800; }
+    .score-pill { background:#0b1220; border:1px solid var(--border); padding:3px 10px; border-radius:9px; font-size:14px; color:var(--gold); white-space:nowrap; }
+    .prob-bar { display:flex; height:7px; border-radius:999px; overflow:hidden; background:#0b1220; margin:6px 0 4px; }
+    .pb-a { background:#38bdf8; } .pb-h { background:#f97316; }
+    .tri-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:8px; }
+    .tri-box { background:#0d1422; border:1px solid var(--border); border-radius:8px; padding:6px 7px; font-size:11px; }
+    .tri-box strong { display:block; font-size:12px; margin-top:2px; color:#fff; }
+    .tri-box.elite { border-color:rgba(250,204,21,.65); background:rgba(250,204,21,.08); }
+    .pill-row { display:flex; gap:5px; flex-wrap:wrap; margin-top:7px; align-items:center; }
+    .box { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:10px; }
+    .box h4 { margin:0 0 8px; font-size:14px; color:var(--gold); }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th,td { padding:7px 8px; border-bottom:1px solid var(--border); text-align:left; }
+    th { color:var(--muted); font-weight:600; }
+    .modal { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; justify-content:center; align-items:flex-end; z-index:99; }
+    .modal.open { display:flex; }
+    .sheet { width:100%; max-width:680px; max-height:88vh; overflow-y:auto; background:var(--bg); border-top:2px solid var(--accent); border-radius:16px 16px 0 0; padding:14px; }
+    .btn { padding:6px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card2); color:#fff; font-size:12px; font-weight:700; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="switch-bar">
+        <a class="switch-btn" href="https://felix82430.github.io/football-predictor/">⚽ 足球量化</a>
+        <span class="switch-btn active">🏀 NBA 量化</span>
+      </div>
+      <h1>NBA 篮球量化情报官</h1>
+    </div>
+    <div class="sync-tag" id="syncTime">同步中...</div>
+  </header>
+
+  <div class="wrap">
+    <div class="kpis" id="kpiGrid"></div>
+    <div class="tabs">
+      <button class="tab active" onclick="goTab('games', this)">🏀 今日焦点与配串</button>
+      <button class="tab" onclick="goTab('reviews', this)">📋 四维赛后复盘</button>
+      <button class="tab" onclick="goTab('backtest', this)">🧪 历史无作弊回测</button>
+    </div>
+
+    <div id="sec-games" class="sec active">
+      <div class="bar" id="filterBar">
+        <button class="chip active" data-st="SCHEDULED" onclick="setStatus('SCHEDULED', this)">即将开赛</button>
+        <button class="chip" data-st="FINISHED" onclick="setStatus('FINISHED', this)">近期完场</button>
+        <button class="chip" data-st="ALL" onclick="setStatus('ALL', this)">全部场次</button>
+        <span style="color:var(--border);">|</span>
+        <button class="chip active" data-pl="ALL" onclick="setPool('ALL', this)">全部池</button>
+        <button class="chip" data-pl="BANKER" onclick="setPool('BANKER', this)">🛡️ 真稳胆独赢</button>
+        <button class="chip" data-pl="SPREAD" onclick="setPool('SPREAD', this)">💎 让分精选</button>
+        <button class="chip" data-pl="TOTAL" onclick="setPool('TOTAL', this)">🔥 大小分精选</button>
+      </div>
+      <div id="parlayWrap"></div>
+      <div class="cards" id="gamesGrid"></div>
+    </div>
+
+    <div id="sec-reviews" class="sec">
+      <div id="revWrap"></div>
+    </div>
+
+    <div id="sec-backtest" class="sec">
+      <div id="btWrap"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="modal" onclick="if(event.target===this) closeSheet()">
+    <div class="sheet" id="sheet"></div>
+  </div>
+
+  <script>
+    let DATA = null;
+    let curStatus = 'SCHEDULED';
+    let curPool = 'ALL';
+
+    function goTab(name, btn) {
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('sec-' + name).classList.add('active');
+    }
+    function setStatus(st, btn) {
+      curStatus = st;
+      document.querySelectorAll('[data-st]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderGames();
+    }
+    function setPool(pl, btn) {
+      curPool = pl;
+      document.querySelectorAll('[data-pl]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderGames();
+    }
+    function closeSheet() { document.getElementById('modal').classList.remove('open'); }
+
+    function confBadge(conf) {
+      return conf === 'EAST' ? '<span class="badge b-east">东</span>' : '<span class="badge b-west">西</span>';
+    }
+    function lightBadge(lt) {
+      if (lt === 'GREEN') return '<span class="badge b-green">🟢 绿灯共识</span>';
+      if (lt === 'RED') return '<span class="badge b-red">🔴 高危跳过</span>';
+      return '<span class="badge b-yellow">🟡 轻度分歧</span>';
+    }
+    function latestOdds(g) {
+      const h = g.odds_history || [];
+      return h.length ? h[h.length - 1] : {};
+    }
+
+    async function boot() {
+      const r = await fetch('./data.json?t=' + Date.now());
+      DATA = await r.json();
+      document.getElementById('syncTime').textContent = '更新于 北京时间 ' + (DATA.updated_bjt || '-');
+      renderKpis();
+      renderGames();
+      renderReviews();
+      renderBacktest();
+    }
+
+    function renderKpis() {
+      const ov = DATA.overview || {};
+      const rs = (DATA.reviews && DATA.reviews.summary) || {};
+      const bt = DATA.backtest || {};
+      const btTiers = (bt.details && bt.details.tier_summaries) || [];
+      const strong = btTiers.filter(t => !t.tier.includes('五五开'));
+      const stHits = strong.reduce((s, x) => s + x.hits, 0);
+      const stTot = strong.reduce((s, x) => s + x.total, 0);
+      document.getElementById('kpiGrid').innerHTML = `
+        <div class="kpi"><div class="kpi-lbl">即将开赛 NBA</div><div class="kpi-val">${ov.upcoming_games ?? 0} 场</div><div class="kpi-sub">三盘快照 ${ov.odds_snapshots ?? 0} 条</div></div>
+        <div class="kpi"><div class="kpi-lbl">实盘独赢命中</div><div class="kpi-val">${rs.total ? (rs.ml_acc*100).toFixed(1)+'%' : '公证启跑'}</div><div class="kpi-sub">${rs.total ? `${rs.ml_hits}/${rs.total} · 让分 ${rs.spread_acc!=null?(rs.spread_acc*100).toFixed(0)+'%':'-'}` : `自 ${DATA.audit_start_date} 起锁单公证`}</div></div>
+        <div class="kpi"><div class="kpi-lbl">单场均注100元</div><div class="kpi-val" style="color:${(rs.ml_profit||0)>=0?'#4ade80':'#f87171'};">${rs.total && rs.ml_profit!=null ? `${rs.ml_profit>=0?'+':''}${rs.ml_profit}元` : '待首日结算'}</div><div class="kpi-sub">${rs.total && rs.ml_roi!=null ? `回报率(ROI) ${rs.ml_roi>=0?'+':''}${rs.ml_roi}%` : '绝不事后改单'}</div></div>
+        <div class="kpi"><div class="kpi-lbl">本赛季无作弊回测</div><div class="kpi-val" style="color:#facc15;">${bt.ml_accuracy ? (bt.ml_accuracy*100).toFixed(1)+'%' : '-'}</div><div class="kpi-sub">${bt.total_games||0}场 · 主攻档 ${stTot ? (stHits/stTot*100).toFixed(1)+'%' : '-'}</div></div>
+      `;
+    }
+
+    function renderParlays(list) {
+      const wrap = document.getElementById('parlayWrap');
+      if (curStatus !== 'SCHEDULED') { wrap.innerHTML = ''; return; }
+      const cands = list.filter(g => g.prediction && g.prediction.traffic_light !== 'RED').map(g => {
+        const p = g.prediction, c = p.confidence || {}, od = latestOdds(g);
+        const rec = p.recommended_ml;
+        const mlOdd = rec === 'H' ? od.home_ml : od.away_ml;
+        const mlLbl = (rec === 'H' ? g.home_team_cn : g.away_team_cn) + '胜';
+        const spLbl = p.spread_line != null && p.spread_pick
+          ? (p.spread_pick === 'HOME_COVER' ? `${g.home_team_cn}${p.spread_line>0?'+':''}${p.spread_line}` : `${g.away_team_cn}${-p.spread_line>0?'+':''}${-p.spread_line}`)
+          : null;
+        const spOdd = (p.spread_pick === 'HOME_COVER' ? od.spread_home_odds : od.spread_away_odds) || 1.91;
+        const ouLbl = p.total_line != null && p.total_pick
+          ? (p.total_pick === 'OVER' ? `大分(>${p.total_line})` : `小分(<${p.total_line})`)
+          : null;
+        const ouOdd = (p.total_pick === 'OVER' ? od.over_odds : od.under_odds) || 1.91;
+        return { g, p, c, sc: c.score || 0, light: p.traffic_light, mAbs: Math.abs(p.final_margin || 0), mlOdd, mlLbl, spLbl, spOdd, spEdge: p.spread_edge || 0, ouLbl, ouOdd, ouEdge: p.total_edge || 0 };
+      });
+
+      const bankers = cands.filter(x => x.light === 'GREEN' && x.sc >= 68 && x.mAbs >= 4.5 && x.mlOdd >= 1.18 && x.mlOdd <= 1.70).sort((a,b) => b.sc - a.sc);
+      const spElites = cands.filter(x => x.spLbl && x.spEdge >= 2.8).sort((a,b) => b.spEdge - a.spEdge);
+      const ouElites = cands.filter(x => x.ouLbl && x.ouEdge >= 4.0).sort((a,b) => b.ouEdge - a.ouEdge);
+
+      const cards = [];
+      if (bankers.length >= 2) {
+        const legs = bankers.slice(0,2);
+        const comb = (legs[0].mlOdd * legs[1].mlOdd).toFixed(2);
+        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>🛡️ 稳健胜负 2串1</strong><span class="badge b-green">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (${x.sc.toFixed(0)}分)</span><strong>${x.mlLbl} @${x.mlOdd.toFixed(2)}</strong></div>`).join('')}</div>`);
+      } else {
+        cards.push(`<div class="parlay-card"><strong>🛡️ 稳健胜负 2串1（宁缺毋滥）</strong><div style="font-size:12px;color:#fbbf24;margin-top:6px;">🛑 当前真稳胆仅 ${bankers.length} 场（不足 2 场），今日不出稳健胜负串，绝不拿五五开硬凑！</div></div>`);
+      }
+
+      if (spElites.length >= 2) {
+        const legs = spElites.slice(0,2);
+        const comb = (legs[0].spOdd * legs[1].spOdd).toFixed(2);
+        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>💎 让分精选 2串1</strong><span class="badge b-gold">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (优势+${x.spEdge.toFixed(1)}分)</span><strong>${x.spLbl}</strong></div>`).join('')}</div>`);
+      }
+      if (ouElites.length >= 2) {
+        const legs = ouElites.slice(0,2);
+        const comb = (legs[0].ouOdd * legs[1].ouOdd).toFixed(2);
+        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>🔥 大小分精选 2串1</strong><span class="badge b-gold">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (优势+${x.ouEdge.toFixed(1)}分)</span><strong>${x.ouLbl}</strong></div>`).join('')}</div>`);
+      }
+
+      wrap.innerHTML = `<div class="parlay-wrap"><div style="font-size:13px;font-weight:800;color:#fed7aa;">🧩 NBA 硬核单选配串参考（2选1 · 全中才算红，错1场返0元 · 宁缺毋滥）</div><div class="parlay-grid">${cards.join('')}</div></div>`;
+    }
+
+    function renderGames() {
+      let list = (DATA.games || []).filter(g => curStatus === 'ALL' ? true : (curStatus === 'SCHEDULED' ? (g.status === 'SCHEDULED' || g.status === 'LIVE') : g.status === 'FINISHED'));
+      if (curPool === 'BANKER') list = list.filter(g => g.prediction && g.prediction.traffic_light === 'GREEN' && (g.prediction.confidence?.score||0) >= 68);
+      if (curPool === 'SPREAD') list = list.filter(g => g.prediction && g.prediction.confidence?.is_spread_play);
+      if (curPool === 'TOTAL') list = list.filter(g => g.prediction && g.prediction.confidence?.is_total_play);
+
+      if (curStatus === 'SCHEDULED') {
+        list.sort((a,b) => ((b.prediction?.confidence?.score)||-1) - ((a.prediction?.confidence?.score)||-1));
+      }
+      renderParlays(list);
+
+      const grid = document.getElementById('gamesGrid');
+      if (!list.length) {
+        grid.innerHTML = '<div class="box" style="color:var(--muted);">当前筛选下暂无比赛</div>';
+        return;
+      }
+      grid.innerHTML = list.map((g, idx) => {
+        const p = g.prediction, c = p?.confidence || {}, od = latestOdds(g);
+        const scoreTxt = g.home_score != null ? `${g.away_score} : ${g.home_score}` : (p ? `预计 ${p.final_away_pts.toFixed(0)}:${p.final_home_pts.toFixed(0)}` : 'VS');
+        const mlSide = p ? (p.recommended_ml === 'H' ? `${g.home_team_cn}胜` : `${g.away_team_cn}胜`) : '-';
+        const mlOdd = p ? (p.recommended_ml === 'H' ? od.home_ml : od.away_ml) : null;
+        const mlProb = p ? ((p.recommended_ml === 'H' ? p.prob_home : p.prob_away)*100).toFixed(0)+'%' : '';
+        const spTxt = p && p.spread_line != null && p.spread_pick
+          ? (p.spread_pick === 'HOME_COVER' ? `${g.home_team_cn}${p.spread_line>0?'+':''}${p.spread_line}` : `${g.away_team_cn}${-p.spread_line>0?'+':''}${-p.spread_line}`)
+          : '待开盘';
+        const ouTxt = p && p.total_line != null && p.total_pick
+          ? (p.total_pick === 'OVER' ? `大分 >${p.total_line}` : `小分 <${p.total_line}`)
+          : '待开盘';
+        const fat = p?.fatigue || {};
+        const b2bTag = (fat.home_b2b ? `<span class="badge b-yellow">🔋${g.home_team_cn}背靠背</span>` : '') + (fat.away_b2b ? `<span class="badge b-yellow">🔋${g.away_team_cn}背靠背</span>` : '');
+        const injCnt = ((p?.injuries?.home?.out_count)||0) + ((p?.injuries?.away?.out_count)||0);
+        const bands = (p?.margin_bands || []).slice(0,2);
+
+        return `
+          <div class="card light-${p?.traffic_light || 'YELLOW'}" onclick="openSheet('${g.game_id}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                ${g.stage_tag==='NBA杯'?'<span class="badge b-cup">🏆NBA杯</span>':''}
+                ${p ? `<span class="badge b-gold">No.${idx+1} · ${c.score.toFixed(0)}分</span>` : ''}
+                <span style="font-size:11px;color:var(--muted);">北京时间 ${(g.kickoff_bjt||'').slice(5)} ${p?.is_locked?'🔒锁盘':''}</span>
+              </div>
+              ${p ? lightBadge(p.traffic_light) : '<span class="badge b-muted">待出模型</span>'}
+            </div>
+
+            <div class="matchup">
+              <div>${confBadge(g.away_conf)} ${g.away_team_cn}<span style="font-size:11px;color:var(--muted);font-weight:500;">(客 ${g.away_record||''})</span></div>
+              <div class="score-pill">${scoreTxt}</div>
+              <div>${g.home_team_cn}<span style="font-size:11px;color:var(--muted);font-weight:500;">(主 ${g.home_record||''})</span> ${confBadge(g.home_conf)}</div>
+            </div>
+
+            ${p ? `
+              <div class="prob-bar"><div class="pb-a" style="width:${(p.prob_away*100).toFixed(1)}%"></div><div class="pb-h" style="width:${(p.prob_home*100).toFixed(1)}%"></div></div>
+              <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);">
+                <span>客胜 ${(p.prob_away*100).toFixed(1)}%</span>
+                <span>预计主净胜 <strong style="color:#fff;">${p.final_margin>0?'+':''}${p.final_margin.toFixed(1)}</strong> · 总分 ${p.final_total.toFixed(1)}</span>
+                <span>主胜 ${(p.prob_home*100).toFixed(1)}%</span>
+              </div>
+              <div class="tri-grid">
+                <div class="tri-box"><span>① 独赢单选</span><strong>${mlSide}${mlOdd?` @${mlOdd.toFixed(2)}`:''}</strong><span style="color:#4ade80;">胜率 ${mlProb}</span></div>
+                <div class="tri-box ${c.is_spread_play?'elite':''}"><span>② 让分单选 ${c.is_spread_play?'💎':''}</span><strong>${spTxt}</strong><span style="color:var(--blue);">${p.spread_prob?`${(p.spread_prob*100).toFixed(0)}% (差+${(p.spread_edge||0).toFixed(1)})`:'-'}</span></div>
+                <div class="tri-box ${c.is_total_play?'elite':''}"><span>③ 大小分 ${c.is_total_play?'🔥':''}</span><strong>${ouTxt}</strong><span style="color:#fb923c;">${p.total_prob?`${(p.total_prob*100).toFixed(0)}% (差+${(p.total_edge||0).toFixed(1)})`:'-'}</span></div>
+              </div>
+              <div class="pill-row">
+                <span style="font-size:11px;color:var(--muted);">胜分差前2:</span>
+                ${bands.map(b=>`<span class="badge b-muted">${b.label} ${(b.prob*100).toFixed(0)}%</span>`).join('')}
+                ${b2bTag}
+                ${injCnt>0?`<span class="badge b-red">🏥伤缺${injCnt}人</span>`:''}
+              </div>
+            ` : `<div style="font-size:12px;color:var(--muted);margin-top:6px;">等待云端临场窗口生成三层量化预测</div>`}
+          </div>`;
+      }).join('');
+    }
+
+    function openSheet(gid) {
+      const g = (DATA.games || []).find(x => x.game_id === gid);
+      if (!g) return;
+      const p = g.prediction;
+      const sheet = document.getElementById('sheet');
+      if (!p) {
+        sheet.innerHTML = `<div style="display:flex;justify-content:space-between;margin-bottom:10px;"><strong>${g.away_team_cn} @ ${g.home_team_cn}</strong><button class="btn" onclick="closeSheet()">关闭</button></div><div class="box">暂未生成预测</div>`;
+        document.getElementById('modal').classList.add('open');
+        return;
+      }
+      const c = p.confidence || {};
+      const inj = p.injuries || {};
+      const fat = p.fatigue || {};
+      const ev = p.value_ev || {};
+      const bands = p.margin_bands || [];
+      const hInjs = (inj.home && inj.home.players) || [];
+      const aInjs = (inj.away && inj.away.players) || [];
+
+      sheet.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div>
+            <div style="font-size:11px;color:var(--accent);">北京时间 ${g.kickoff_bjt} · ${g.venue || ''}</div>
+            <div style="font-size:18px;font-weight:800;">${g.away_team_cn}(客) @ ${g.home_team_cn}(主)</div>
+          </div>
+          <button class="btn" onclick="closeSheet()">✕ 关闭</button>
+        </div>
+        <div class="box">
+          <h4>🎯 综合研判（${c.stars} ${c.score.toFixed(0)}分 · ${c.tier}）</h4>
+          <div style="font-size:13px;color:#fbbf24;font-weight:700;margin-bottom:6px;">${c.play_advice || ''}</div>
+          <div style="font-size:12px;margin-bottom:4px;">预计比分：<strong>${g.home_team_cn} ${p.final_home_pts} : ${p.final_away_pts} ${g.away_team_cn}</strong>（原始底盘 ${p.base_home_pts}:${p.base_away_pts} · 体能 ${p.fatigue_delta>=0?'+':''}${p.fatigue_delta} · 伤停 ${p.injury_delta>=0?'+':''}${p.injury_delta}）</div>
+          <div style="font-size:12px;color:var(--blue);">${p.traffic_note || ''}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">${p.odds_trend_note || ''}</div>
+          ${ev.best_value ? `<div style="margin-top:6px;"><span class="badge b-green">💎 同向正EV高性价比：${ev.best_value.market} ${ev.best_value.label} (+${ev.best_value.ev_pct}%)</span></div>` : ''}
+        </div>
+        <div class="box">
+          <h4>📊 体彩胜分差概率前 4 档</h4>
+          <div class="pill-row">${bands.map(b=>`<span class="badge b-gold">${b.label} · ${(b.prob*100).toFixed(1)}%</span>`).join('')}</div>
+        </div>
+        <div class="box">
+          <h4>🔋 体能与 🏥 官方伤病报告</h4>
+          <div style="font-size:12px;margin-bottom:6px;">${fat.summary || '常规休整'}</div>
+          <div style="font-size:12px;color:#fca5a5;margin-bottom:6px;">${inj.summary || '暂无官方伤病报告'}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;color:var(--muted);">
+            <div><strong>客队 ${g.away_team_cn}：</strong><br/>${aInjs.length ? aInjs.map(x=>`${x.name} (${x.status})`).join('<br/>') : '全员健康/无报告'}</div>
+            <div><strong>主队 ${g.home_team_cn}：</strong><br/>${hInjs.length ? hInjs.map(x=>`${x.name} (${x.status})`).join('<br/>') : '全员健康/无报告'}</div>
+          </div>
+        </div>
+      `;
+      document.getElementById('modal').classList.add('open');
+    }
+
+    function renderReviews() {
+      const wrap = document.getElementById('revWrap');
+      const rs = (DATA.reviews && DATA.reviews.summary) || {};
+      const items = (DATA.reviews && DATA.reviews.items) || [];
+      if (!items.length) {
+        wrap.innerHTML = `<div class="box"><h4>🔒 NBA 公开实盘公证期（自 ${DATA.audit_start_date} 起）</h4><div style="color:var(--muted);font-size:13px;">首日赛程已开始抓盘与锁单，待今日上午全部比赛完场后，系统将于 <strong>14:30</strong> 自动核对独赢 / 让分 / 大小分 / 胜分差四维战绩并明牌上墙！</div></div>`;
+        return;
+      }
+      const prDays = (rs.parlay_review && rs.parlay_review.by_day) || {};
+      const prHtml = Object.keys(prDays).length ? `
+        <div class="box">
+          <h4>🧩 赛前锁死配串复盘（必须全中才算红，错1场返0元亏100元）</h4>
+          ${Object.entries(prDays).map(([d, pls]) => `
+            <div style="font-size:12px;font-weight:700;color:var(--accent);margin:8px 0 4px;">📅 ${d}</div>
+            <div class="parlay-grid">${pls.map(pl => `
+              <div class="parlay-card" style="border-color:${pl.hit?'rgba(34,197,94,.55)':'rgba(239,68,68,.45)'};">
+                <div style="display:flex;justify-content:space-between;"><strong>${pl.icon} ${pl.name} 🔒</strong><strong style="color:${pl.hit?'#4ade80':'#f87171'};">${pl.hit?'✅全中红单':`❌错${pl.miss_legs}场·返0`} ${pl.profit!=null?(pl.profit>=0?`+${pl.profit}元`:`${pl.profit}元`):''}</strong></div>
+                ${pl.legs.map(l=>`<div class="parlay-leg" style="cursor:default;"><span>${l.match}</span><span>${l.pick} → <strong style="color:${l.hit?'#4ade80':'#f87171'};">${l.score} ${l.hit?'对':'错'}</strong></span></div>`).join('')}
+              </div>`).join('')}
+            </div>`).join('')}
+        </div>` : '';
+
+      wrap.innerHTML = `
+        <div class="box">
+          <h4>🏆 NBA 四维实盘战绩汇总（共 ${rs.total} 场 · 公证期自 ${rs.audit_start_date} 起）</h4>
+          <div class="pill-row">
+            <span class="badge b-green">独赢胜负 ${rs.ml_hits}/${rs.total} (${(rs.ml_acc*100).toFixed(1)}%)</span>
+            <span class="badge b-gold">让分(ATS) ${rs.spread_total?`${rs.spread_hits}/${rs.spread_total} (${(rs.spread_acc*100).toFixed(1)}%)`:'-'}</span>
+            <span class="badge b-gold">大小分 ${rs.total_ou_count?`${rs.total_ou_hits}/${rs.total_ou_count} (${(rs.total_ou_acc*100).toFixed(1)}%)`:'-'}</span>
+            <span class="badge b-muted">前2胜分差 ${rs.band_top2_hits}/${rs.total} (${(rs.band_top2_acc*100).toFixed(1)}%)</span>
+            ${rs.ml_profit!=null?`<span class="badge ${rs.ml_profit>=0?'b-green':'b-red'}">独赢均注100元 ${rs.ml_profit>=0?'+':''}${rs.ml_profit}元 (ROI ${rs.ml_roi>=0?'+':''}${rs.ml_roi}%)</span>`:''}
+          </div>
+        </div>
+        ${prHtml}
+        ${items.map(r => `
+          <div class="box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
+              <strong>${r.away_team_cn} <span style="color:${r.ml_hit?'#4ade80':'#f87171'};">${r.actual_away_score} - ${r.actual_home_score}</span> ${r.home_team_cn}(主) <span style="font-size:11px;color:var(--muted);">(${(r.kickoff_bjt||'').slice(5)} · ${(r.confidence_score||0).toFixed(0)}分)</span></strong>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                <span class="badge ${r.ml_hit?'b-green':'b-red'}">独赢${r.ml_hit?'✅':'❌'}</span>
+                ${r.spread_hit!=null?`<span class="badge ${r.spread_hit?'b-green':'b-red'}">让分${r.spread_hit?'✅':'❌'}</span>`:''}
+                ${r.total_hit!=null?`<span class="badge ${r.total_hit?'b-green':'b-red'}">大小${r.total_hit?'✅':'❌'}</span>`:''}
+                <span class="badge ${r.band_top2_hit?'b-gold':'b-muted'}">胜分差${r.band_top2_hit?'🎯中':'❌偏'}</span>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--muted);">${r.root_cause_analysis}${r.ml_profit!=null?` · 均注100元 <strong style="color:${r.ml_profit>=0?'#4ade80':'#f87171'};">${r.ml_profit>=0?'+':''}${r.ml_profit}元</strong>`:''}</div>
+          </div>`).join('')}
+      `;
+    }
+
+    function renderBacktest() {
+      const wrap = document.getElementById('btWrap');
+      const bt = DATA.backtest;
+      if (!bt) { wrap.innerHTML = '<div class="box">暂无回测数据</div>'; return; }
+      const tiers = (bt.details && bt.details.tier_summaries) || [];
+      const b2b = bt.details && bt.details.b2b_summary;
+      const recent = (bt.details && bt.details.recent_games) || [];
+      wrap.innerHTML = `
+        <div class="box">
+          <h4>🧪 本赛季 NBA 无未来函数滚动回测（${bt.date_from} ~ ${bt.date_to}，共 ${bt.total_games} 场常规赛 · 0 赔率偷看）</h4>
+          <div class="pill-row">
+            <span class="badge b-green">纯数理全量胜率 ${(bt.ml_accuracy*100).toFixed(1)}%</span>
+            <span class="badge b-gold">概率精准度(Brier) ${bt.brier_score}</span>
+            <span class="badge b-muted">平均分差误差 ${bt.margin_mae} 分</span>
+            <span class="badge b-muted">平均总分误差 ${bt.total_mae} 分</span>
+            ${b2b ? `<span class="badge b-yellow">单边背靠背场次 ${b2b.hits}/${b2b.total} (${(b2b.acc*100).toFixed(1)}%)</span>` : ''}
+          </div>
+        </div>
+        <div class="box">
+          <h4>🎯 按模型预计分差分层验准（一眼看清哪里稳、哪里别碰！）</h4>
+          <table>
+            <thead><tr><th>强弱分层</th><th>回测样本</th><th>胜负命中率</th><th>平均分差误差</th><th>概率精准度(Brier)</th></tr></thead>
+            <tbody>${tiers.map(t=>`<tr><td><strong>${t.tier}</strong></td><td>${t.total} 场</td><td style="color:${t.acc>=0.7?'#4ade80':'#facc15'};font-weight:800;">${t.hits}/${t.total} (${(t.acc*100).toFixed(1)}%)</td><td>${t.margin_mae} 分</td><td>${t.brier}</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="box">
+          <h4>📋 最近 40 场 NBA 无作弊回测抽查明细</h4>
+          <table>
+            <thead><tr><th>日期</th><th>对阵(客@主)</th><th>预计比分</th><th>实际比分</th><th>独赢</th><th>胜分差前2</th></tr></thead>
+            <tbody>${recent.map(r=>`<tr><td>${r.date}</td><td>${r.away_cn} @ ${r.home_cn}</td><td>${r.pred_away_pts}:${r.pred_home_pts}</td><td><strong>${r.actual_score.split('-').reverse().join(':')}</strong></td><td>${r.hit?'<span style="color:#4ade80;">✅中</span>':'<span style="color:#f87171;">❌偏</span>'}</td><td>${r.band_top2_hit?'<span style="color:#facc15;">🎯中</span>':'<span style="color:var(--muted);">偏</span>'}</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    boot();
+  </script>
+</body>
+</html>

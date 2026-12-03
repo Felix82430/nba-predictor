@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+data/cache/
+data/settings.json
+data/*.lock
+data/*.log
+data/intel_*.json
+.DS_Store
+Thumbs.db
