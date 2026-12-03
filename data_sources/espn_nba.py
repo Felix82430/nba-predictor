@@ -16,6 +16,7 @@ import pandas as pd
 from scipy.optimize import brentq
 
 from config import CACHE_DIR, ensure_dirs
+from data_sources.nba_players_cn import is_known_star, player_to_cn, pos_to_cn, status_to_cn
 from data_sources.nba_teams import get_team_info, normalize_abbr
 
 ESPN_NBA_BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
@@ -280,11 +281,20 @@ def fetch_nba_game_summary(event_id: str) -> Dict[str, Any]:
         for p in grp.get("injuries") or []:
             ath = p.get("athlete") or {}
             det = p.get("details") or {}
+            en_name = (ath.get("displayName") or "").strip()
+            jersey = str(ath.get("jersey") or "").strip()
+            pos = str((ath.get("position") or {}).get("abbreviation") or "").strip()
+            st_raw = str(p.get("status") or "").strip()
             plist.append(
                 {
-                    "name": ath.get("displayName") or "",
-                    "position": ((ath.get("position") or {}).get("abbreviation") or ""),
-                    "status": str(p.get("status") or ""),
+                    "name": en_name,
+                    "name_cn": player_to_cn(en_name),
+                    "jersey": jersey,
+                    "position": pos,
+                    "position_cn": pos_to_cn(pos),
+                    "status": st_raw,
+                    "status_cn": status_to_cn(st_raw),
+                    "is_star": is_known_star(en_name),
                     "detail": str(det.get("detail") or p.get("shortComment") or ""),
                     "return_date": str(det.get("returnDate") or ""),
                 }

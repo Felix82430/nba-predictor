@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from data_sources.nba_players_cn import is_known_star, player_to_cn, status_to_cn
 from data_sources.nba_teams import flight_distance_km, is_high_altitude_home, to_cn_team
 
 
@@ -306,36 +307,43 @@ def evaluate_nba_injuries(
 
         for p in plist:
             name = (p.get("name") or "").strip()
+            cn_name = (p.get("name_cn") or player_to_cn(name)).strip()
+            jersey = str(p.get("jersey") or "").strip()
+            tag = f"#{jersey}{cn_name}" if jersey else cn_name
             st = (p.get("status") or "").lower()
+            st_zh = p.get("status_cn") or status_to_cn(st)
             is_top = bool(top_scorer and name == top_scorer)
-            is_star = name in stars
+            is_star = (name in stars) or bool(p.get("is_star")) or is_known_star(name)
+            p["name_cn"] = cn_name
+            p["status_cn"] = st_zh
+            p["is_star"] = is_star
 
             if any(k in st for k in ("out", "suspension", "suspended")):
                 out_cnt += 1
                 if is_top:
                     val = 4.2 if top_ppg >= 24.0 else 3.4
                     pen += val
-                    star_out.append(f"{name}(头号得分手·缺阵)")
+                    star_out.append(f"{tag}(头号得分手·{st_zh})")
                 elif is_star:
-                    pen += 2.3
-                    star_out.append(f"{name}(主力核心·缺阵)")
+                    pen += 1.8
+                    star_out.append(f"{tag}(核心球星·{st_zh})")
                 else:
                     role_pen = min(2.0, role_pen + 0.55)
             elif "doubtful" in st:
                 out_cnt += 1
                 if is_top:
                     pen += 3.0
-                    star_out.append(f"{name}(头号得分手·大概率缺阵)")
+                    star_out.append(f"{tag}(头号得分手·{st_zh})")
                 elif is_star:
-                    pen += 1.7
-                    star_out.append(f"{name}(主力核心·大概率缺阵)")
+                    pen += 1.4
+                    star_out.append(f"{tag}(核心球星·{st_zh})")
                 else:
                     role_pen = min(2.0, role_pen + 0.35)
             elif any(k in st for k in ("questionable", "day-to-day")):
                 q_cnt += 1
                 if is_top or is_star:
                     pen += 0.8
-                    star_q.append(f"{name}(核心出战成疑)")
+                    star_q.append(f"{tag}(核心·{st_zh})")
 
         total_pen = round(min(6.5, pen + role_pen), 2)
         return {
@@ -344,7 +352,7 @@ def evaluate_nba_injuries(
             "q_count": q_cnt,
             "star_out": star_out,
             "star_questionable": star_q,
-            "players": plist[:8],
+            "players": plist[:12],
         }
 
     h_inj = _score_team(home_abbr)

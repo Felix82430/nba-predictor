@@ -651,9 +651,33 @@ NBA_HTML = r"""<!DOCTYPE html>
           <h4>🔋 体能与 🏥 官方伤病报告</h4>
           <div style="font-size:12px;margin-bottom:6px;">${fat.summary || '常规休整'}</div>
           <div style="font-size:12px;color:#fca5a5;margin-bottom:6px;">${inj.summary || '暂无官方伤病报告'}</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;color:var(--muted);">
-            <div><strong>客队 ${g.away_team_cn}：</strong><br/>${aInjs.length ? aInjs.map(x=>`${x.name} (${x.status})`).join('<br/>') : '全员健康/无报告'}</div>
-            <div><strong>主队 ${g.home_team_cn}：</strong><br/>${hInjs.length ? hInjs.map(x=>`${x.name} (${x.status})`).join('<br/>') : '全员健康/无报告'}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
+            <div>
+              <strong style="color:#93c5fd;">客队 ${g.away_team_cn}：</strong>
+              <div style="margin-top:4px;display:flex;flex-direction:column;gap:4px;">
+                ${aInjs.length ? aInjs.map(x => {
+                  const num = x.jersey ? `<span style="display:inline-block;min-width:26px;text-align:center;background:#1e293b;color:#fde047;border:1px solid rgba(250,204,21,.4);border-radius:5px;padding:0 4px;font-weight:800;font-size:11px;margin-right:4px;">#${x.jersey}</span>` : '';
+                  const cn = x.name_cn && x.name_cn !== x.name ? `<strong style="color:${x.is_star?'#fde047':'#f1f5f9'};">${x.name_cn}</strong> <span style="color:var(--muted);font-size:11px;">(${x.name})</span>` : `<strong style="color:#f1f5f9;">${x.name}</strong>`;
+                  const pos = x.position_cn ? `<span style="color:#94a3b8;font-size:11px;"> · ${x.position_cn}</span>` : '';
+                  const st = x.status_cn || x.status || '';
+                  const stColor = st.includes('缺阵') || st.includes('禁赛') ? '#f87171' : '#fbbf24';
+                  return `<div style="line-height:1.4;">${num}${cn}${x.is_star?' ⭐':''}${pos} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span></div>`;
+                }).join('') : '<span style="color:var(--muted);">全员健康/无报告</span>'}
+              </div>
+            </div>
+            <div>
+              <strong style="color:#fdba74;">主队 ${g.home_team_cn}：</strong>
+              <div style="margin-top:4px;display:flex;flex-direction:column;gap:4px;">
+                ${hInjs.length ? hInjs.map(x => {
+                  const num = x.jersey ? `<span style="display:inline-block;min-width:26px;text-align:center;background:#1e293b;color:#fde047;border:1px solid rgba(250,204,21,.4);border-radius:5px;padding:0 4px;font-weight:800;font-size:11px;margin-right:4px;">#${x.jersey}</span>` : '';
+                  const cn = x.name_cn && x.name_cn !== x.name ? `<strong style="color:${x.is_star?'#fde047':'#f1f5f9'};">${x.name_cn}</strong> <span style="color:var(--muted);font-size:11px;">(${x.name})</span>` : `<strong style="color:#f1f5f9;">${x.name}</strong>`;
+                  const pos = x.position_cn ? `<span style="color:#94a3b8;font-size:11px;"> · ${x.position_cn}</span>` : '';
+                  const st = x.status_cn || x.status || '';
+                  const stColor = st.includes('缺阵') || st.includes('禁赛') ? '#f87171' : '#fbbf24';
+                  return `<div style="line-height:1.4;">${num}${cn}${x.is_star?' ⭐':''}${pos} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span></div>`;
+                }).join('') : '<span style="color:var(--muted);">全员健康/无报告</span>'}
+              </div>
+            </div>
           </div>
         </div>
       `;
