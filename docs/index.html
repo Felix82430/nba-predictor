@@ -299,6 +299,7 @@
                 ${bands.map(b=>`<span class="badge b-muted">${b.label} ${(b.prob*100).toFixed(0)}%</span>`).join('')}
                 ${b2bTag}
                 ${injCnt>0?`<span class="badge b-red">🏥伤缺${injCnt}人</span>`:''}
+                ${g.gpt_intel ? (g.gpt_intel.risk_level==='HIGH' ? '<span class="badge b-red">🤖GPT高危预警</span>' : '<span class="badge b-muted">🤖GPT已风控</span>') : ''}
               </div>
             ` : `<div style="font-size:12px;color:var(--muted);margin-top:6px;">等待云端临场窗口生成三层量化预测</div>`}
           </div>`;
@@ -319,6 +320,19 @@
       const inj = p.injuries || {};
       const fat = p.fatigue || {};
       const ev = p.value_ev || {};
+      const gi = g.gpt_intel || null;
+      const giBadge = gi ? (gi.risk_level === 'HIGH' ? '<span class="badge b-red">高危预警</span>' : (gi.risk_level === 'LOW' ? '<span class="badge b-green">低风险</span>' : '<span class="badge b-yellow">中风险留意</span>')) : '';
+      const giHtml = gi ? `
+        <div class="box" style="border-color:rgba(56,189,248,.48);background:linear-gradient(135deg,rgba(14,165,233,.09),rgba(20,27,41,.95));">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+            <h4 style="margin:0;color:#7dd3fc;">🤖 GPT 情报风控官（只读参考 · 不干扰数理底盘）</h4>
+            ${giBadge}
+          </div>
+          <div style="font-size:13px;font-weight:800;color:#fff;margin-bottom:6px;">${gi.headline || ''}</div>
+          ${(gi.watch_points||[]).length ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;">${gi.watch_points.map(x=>`<div>• ${x}</div>`).join('')}</div>` : ''}
+          ${gi.cold_water ? `<div style="font-size:12px;padding:7px 9px;border-radius:8px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.38);color:#fca5a5;"><strong>🧊 翻车暗雷提醒：</strong>${gi.cold_water}</div>` : ''}
+          <div style="font-size:10px;color:var(--muted);margin-top:5px;">引擎通道：${gi.provider || 'GPT'} · 更新于 ${(gi.updated_at||'').slice(0,16).replace('T',' ')} UTC</div>
+        </div>` : '';
       const bands = p.margin_bands || [];
       const hInjs = (inj.home && inj.home.players) || [];
       const aInjs = (inj.away && inj.away.players) || [];
@@ -339,6 +353,7 @@
           <div style="font-size:12px;color:var(--muted);margin-top:4px;">${p.odds_trend_note || ''}</div>
           ${ev.best_value ? `<div style="margin-top:6px;"><span class="badge b-green">💎 同向正EV高性价比：${ev.best_value.market} ${ev.best_value.label} (+${ev.best_value.ev_pct}%)</span></div>` : ''}
         </div>
+        ${giHtml}
         <div class="box">
           <h4>📊 体彩胜分差概率前 4 档</h4>
           <div class="pill-row">${bands.map(b=>`<span class="badge b-gold">${b.label} · ${(b.prob*100).toFixed(1)}%</span>`).join('')}</div>

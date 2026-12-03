@@ -76,7 +76,8 @@ def analyze_nba_odds_trend(odds_history: List[Dict[str, Any]]) -> Dict[str, Any]
     abnormal = abs(sp_shift) >= 2.5 or abs(tot_shift) >= 4.0 or abs(prob_shift) >= 7.5
     parts = []
     if last.get("spread_home") is not None:
-        sp_txt = f"主让{last['spread_home']:+.1f}"
+        sp_val = float(last["spread_home"])
+        sp_txt = f"主让{abs(sp_val):.1f}分({sp_val:+.1f})" if sp_val < 0 else (f"主受让{sp_val:.1f}分({sp_val:+.1f})" if sp_val > 0 else "平手盘(0.0)")
         if abs(sp_shift) >= 0.5:
             sp_txt += f"（较初盘变{sp_shift:+.1f}分）"
         parts.append(sp_txt)
@@ -141,7 +142,9 @@ def compute_nba_traffic_light(
         return "YELLOW", f"🟡 模型与机构在焦灼局存在轻度分歧（概率差 {diff_pct:.1f}%），属五五开硬仗，轻仓或看让分/大小分。"
     if margin_gap >= 5.5:
         return "YELLOW", f"🟡 胜负方向一致，但模型分差与机构让分盘相差 {margin_gap:.1f} 分，警惕盘口诱导或大热倒灶。"
-    return "GREEN", f"🟢 模型与全球机构高度共识（胜率仅差 {diff_pct:.1f}%，让分盘差 {margin_gap:.1f} 分），无核心突发伤病暗雷。"
+    has_fresh_star = bool((inj_info.get("home") or {}).get("star_fresh_out") or (inj_info.get("away") or {}).get("star_fresh_out"))
+    inj_tail = "（核心突发伤停已计入模型扣分）" if has_fresh_star else "无核心突发伤病暗雷"
+    return "GREEN", f"🟢 模型与全球机构高度共识（胜率仅差 {diff_pct:.1f}%，让分盘差 {margin_gap:.1f} 分），{inj_tail}。"
 
 
 def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
