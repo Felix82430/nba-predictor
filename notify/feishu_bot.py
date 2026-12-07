@@ -113,10 +113,17 @@ def build_nba_daily_card(bundle: List[Dict[str, Any]], title_suffix: str = "每�
             extra.append(f"🏥 伤病：{inj.get('summary')}")
         extra_md = ("\n• " + "\n• ".join(extra)) if extra else ""
 
+        fh_i = int(round(float(p["final_home_pts"])))
+        fa_i = int(round(float(p["final_away_pts"])))
+        if fh_i == fa_i:
+            if p["recommended_ml"] == "H":
+                fh_i += 1
+            else:
+                fa_i += 1
         md = (
             f"**No.{idx} {ic} [{g.get('stage_tag','常规赛')}] {g['away_team_cn']}(客) @ {g['home_team_cn']}(主)**"
             f" · {g['kickoff_bjt'][5:]} · `{c['score']:.0f}分 {lock_tag}`\n"
-            f"• 预计比分：**{g['home_team_cn']} {p['final_home_pts']:.0f} : {p['final_away_pts']:.0f} {g['away_team_cn']}**（主净胜 {p['final_margin']:+.1f} / 总分 {p['final_total']:.1f}）\n"
+            f"• 预计比分：**{g['away_team_cn']}(客) {fa_i} : {fh_i} {g['home_team_cn']}(主)**（主净胜 {p['final_margin']:+.1f} / 总分 {p['final_total']:.1f}）\n"
             f"• 独赢主推：**{ml_zh}**（{ml_prob*100:.1f}%）{sp_txt}{ou_txt}\n"
             f"• 胜分差前2：{band_str}{extra_md}\n"
             f"• 体检：{p.get('traffic_note','')}"

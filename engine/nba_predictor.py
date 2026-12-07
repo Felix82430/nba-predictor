@@ -457,8 +457,15 @@ def predict_nba_game(
 
     h_cn, a_cn = game["home_team_cn"], game["away_team_cn"]
     ml_zh = f"{h_cn}胜" if rec_ml == "H" else f"{a_cn}胜"
+    disp_h = int(round(final_h_pts))
+    disp_a = int(round(final_a_pts))
+    if disp_h == disp_a:
+        if rec_ml == "H":
+            disp_h += 1
+        else:
+            disp_a += 1
     summary_text = (
-        f"预计比分 {h_cn} {final_h_pts:.0f}:{final_a_pts:.0f} {a_cn}（净胜{final_margin:+.1f} / 总分{final_total:.1f}）| "
+        f"预计比分 {a_cn}(客) {disp_a}:{disp_h} {h_cn}(主)（净胜{final_margin:+.1f} / 总分{final_total:.1f}）| "
         f"独赢主推 {ml_zh}（{rec_ml_prob*100:.1f}%）| 把握 {conf['score']:.0f}分 {conf['tier']}"
     )
 

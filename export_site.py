@@ -624,6 +624,16 @@ NBA_HTML = r"""<!DOCTYPE html>
       wrap.innerHTML = `<div class="parlay-wrap"><div style="font-size:13px;font-weight:800;color:#fed7aa;">🧩 NBA 硬核单选配串参考（2选1 · 全中才算红，错1场返0元 · 宁缺毋滥）</div><div class="parlay-grid">${cards.join('')}</div></div>`;
     }
 
+    function formatProjScore(awayPts, homePts, recMl) {
+      let a = Math.round(Number(awayPts) || 0);
+      let h = Math.round(Number(homePts) || 0);
+      if (a === h) {
+        if (recMl === 'A') a += 1;
+        else h += 1;
+      }
+      return `${a}:${h}`;
+    }
+
     function renderGames() {
       let list = (DATA.games || []).filter(g => curStatus === 'ALL' ? true : (curStatus === 'SCHEDULED' ? (g.status === 'SCHEDULED' || g.status === 'LIVE') : g.status === 'FINISHED'));
       if (curPool === 'BANKER') list = list.filter(g => g.prediction && g.prediction.traffic_light === 'GREEN' && (g.prediction.confidence?.score||0) >= 68);
@@ -642,7 +652,7 @@ NBA_HTML = r"""<!DOCTYPE html>
       }
       grid.innerHTML = list.map((g, idx) => {
         const p = g.prediction, c = p?.confidence || {}, od = latestOdds(g);
-        const scoreTxt = g.home_score != null ? `${g.away_score} : ${g.home_score}` : (p ? `预计 ${p.final_away_pts.toFixed(0)}:${p.final_home_pts.toFixed(0)}` : 'VS');
+        const scoreTxt = g.home_score != null ? `${g.away_score} : ${g.home_score}` : (p ? `预计 ${formatProjScore(p.final_away_pts, p.final_home_pts, p.recommended_ml)}` : 'VS');
         const mlSide = p ? (p.recommended_ml === 'H' ? `${g.home_team_cn}胜` : `${g.away_team_cn}胜`) : '-';
         const mlOdd = p ? (p.recommended_ml === 'H' ? od.home_ml : od.away_ml) : null;
         const mlProb = p ? ((p.recommended_ml === 'H' ? p.prob_home : p.prob_away)*100).toFixed(0)+'%' : '';
@@ -764,7 +774,7 @@ NBA_HTML = r"""<!DOCTYPE html>
         <div class="box">
           <h4>🎯 综合研判（${c.stars} ${c.score.toFixed(0)}分 · ${c.tier}）</h4>
           <div style="font-size:13px;color:#fbbf24;font-weight:700;margin-bottom:6px;">${c.play_advice || ''}</div>
-          <div style="font-size:12px;margin-bottom:4px;">预计比分：<strong>${g.home_team_cn} ${p.final_home_pts} : ${p.final_away_pts} ${g.away_team_cn}</strong>（原始底盘 ${p.base_home_pts}:${p.base_away_pts} · 体能 ${p.fatigue_delta>=0?'+':''}${p.fatigue_delta} · 伤停 ${p.injury_delta>=0?'+':''}${p.injury_delta}）</div>
+          <div style="font-size:12px;margin-bottom:4px;">预计比分：<strong>${g.away_team_cn}(客) ${formatProjScore(p.final_away_pts, p.final_home_pts, p.recommended_ml)} ${g.home_team_cn}(主)</strong>（精确 ${p.final_away_pts.toFixed(1)}:${p.final_home_pts.toFixed(1)} · 底盘 ${p.base_away_pts.toFixed(1)}:${p.base_home_pts.toFixed(1)} · 体能 ${p.fatigue_delta>=0?'+':''}${p.fatigue_delta} · 伤停 ${p.injury_delta>=0?'+':''}${p.injury_delta}）</div>
           <div style="font-size:12px;color:var(--blue);">${p.traffic_note || ''}</div>
           <div style="font-size:12px;color:var(--muted);margin-top:4px;">${p.odds_trend_note || ''}</div>
           ${ev.best_value ? `<div style="margin-top:6px;"><span class="badge b-green">💎 同向正EV高性价比：${ev.best_value.market} ${ev.best_value.label} (+${ev.best_value.ev_pct}%)</span></div>` : ''}
@@ -832,10 +842,26 @@ NBA_HTML = r"""<!DOCTYPE html>
           </div>
         </div>
         ${prHtml}
-        ${items.map(r => `
+        ${items.map(r => {
+          const predSc = (r.final_away_pts != null && r.final_home_pts != null)
+            ? formatProjScore(r.final_away_pts, r.final_home_pts, r.recommended_ml)
+            : null;
+          const predMl = r.recommended_ml === 'H' ? `${r.home_team_cn}胜` : `${r.away_team_cn}胜`;
+          const predSp = (r.spread_line != null && r.spread_pick)
+            ? (r.spread_pick === 'HOME_COVER' ? `${r.home_team_cn}${r.spread_line>0?'+':''}${r.spread_line}` : `${r.away_team_cn}${-r.spread_line>0?'+':''}${-r.spread_line}`)
+            : null;
+          const predOu = (r.total_line != null && r.total_pick)
+            ? (r.total_pick === 'OVER' ? `大分>${r.total_line}` : `小分<${r.total_line}`)
+            : null;
+          const predBits = [
+            `主推 ${predMl}`,
+            predSp ? `让分 ${predSp}` : '',
+            predOu ? `大小 ${predOu}` : '',
+          ].filter(Boolean).join(' · ');
+          return `
           <div class="box">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
-              <strong>${r.away_team_cn} <span style="color:${r.ml_hit?'#4ade80':'#f87171'};">${r.actual_away_score} - ${r.actual_home_score}</span> ${r.home_team_cn}(主) <span style="font-size:11px;color:var(--muted);">(${(r.kickoff_bjt||'').slice(5)} · ${(r.confidence_score||0).toFixed(0)}分)</span></strong>
+              <strong>${r.away_team_cn}(客) <span style="color:${r.ml_hit?'#4ade80':'#f87171'};">${r.actual_away_score} - ${r.actual_home_score}</span> ${r.home_team_cn}(主) <span style="font-size:11px;color:var(--muted);">(${(r.kickoff_bjt||'').slice(5)} · ${(r.confidence_score||0).toFixed(0)}分${r.is_locked?' · 🔒锁盘':''})</span></strong>
               <div style="display:flex;gap:4px;flex-wrap:wrap;">
                 <span class="badge ${r.ml_hit?'b-green':'b-red'}">独赢${r.ml_hit?'✅':'❌'}</span>
                 ${r.spread_hit!=null?`<span class="badge ${r.spread_hit?'b-green':'b-red'}">让分${r.spread_hit?'✅':'❌'}</span>`:''}
@@ -843,8 +869,10 @@ NBA_HTML = r"""<!DOCTYPE html>
                 <span class="badge ${r.band_top2_hit?'b-gold':'b-muted'}">胜分差${r.band_top2_hit?'🎯中':'❌偏'}</span>
               </div>
             </div>
+            ${predSc ? `<div style="font-size:12px;color:#e2e8f0;margin-bottom:4px;">🎯 赛前预测：<strong>${r.away_team_cn} ${predSc} ${r.home_team_cn}</strong> <span style="color:#94a3b8;">（精确 ${Number(r.final_away_pts).toFixed(1)}:${Number(r.final_home_pts).toFixed(1)} · 总分 ${Number(r.final_total).toFixed(1)} ｜ ${predBits}）</span></div>` : ''}
             <div style="font-size:12px;color:var(--muted);">${r.root_cause_analysis}${r.ml_profit!=null?` · 均注100元 <strong style="color:${r.ml_profit>=0?'#4ade80':'#f87171'};">${r.ml_profit>=0?'+':''}${r.ml_profit}元</strong>`:''}</div>
-          </div>`).join('')}
+          </div>`;
+        }).join('')}
       `;
     }
 
