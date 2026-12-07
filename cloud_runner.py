@@ -144,24 +144,30 @@ def run_prematch_1h(force: bool = False) -> Dict[str, Any]:
     return {"ok": res.get("ok"), "count": len(bundle), "feishu": res, "sync": sync_res}
 
 
-def run_daily_review(force: bool = False) -> Dict[str, Any]:
+def run_daily_review(force: bool = False, push_feishu: bool = True) -> Dict[str, Any]:
     now_bjt = datetime.now(BJT)
     pk = f"nba_review_{now_bjt.strftime('%Y-%m-%d')}"
-    if not force and has_auto_pushed(pk):
-        return {"ok": True, "skipped": True, "reason": "今日 NBA 赛后复盘已推送"}
 
-    sync_res = sync_nba(days_back=3, days_ahead=4)
+    sync_res = sync_nba(days_back=4, days_ahead=4)
     newly = review_finished_nba_games()
     pruned = prune_redundant_predictions(keep_days=7)
+
     if not newly:
-        if not force:
-            mark_auto_pushed(pk, "DAILY_REVIEW", "今日无新完场已预测 NBA 比赛")
         return {"ok": True, "newly_reviewed": 0, "pruned": pruned, "sync": sync_res}
+
+    if not push_feishu or (not force and has_auto_pushed(pk)):
+        return {
+            "ok": True,
+            "newly_reviewed": len(newly),
+            "feishu_skipped": True,
+            "pruned": pruned,
+            "sync": sync_res,
+        }
 
     all_revs = list_reviews(limit=5000)
     summary = summarize_nba_reviews(all_revs)
     res = send_feishu_card(build_nba_review_card(summary, newly))
-    if res.get("ok") and not force:
+    if res.get("ok") and not force and now_bjt.hour >= 14:
         mark_auto_pushed(pk, "DAILY_REVIEW", f"复盘 {len(newly)} 场")
     return {"ok": res.get("ok"), "newly_reviewed": len(newly), "pruned": pruned, "feishu": res, "sync": sync_res}
 
@@ -195,11 +201,11 @@ def run_auto() -> Dict[str, Any]:
     now_bjt = datetime.now(BJT)
     h = now_bjt.hour
     out: Dict[str, Any] = {"bjt_time": now_bjt.strftime("%Y-%m-%d %H:%M")}
-    if 6 <= h <= 10:
+    # 每次云端唤醒都自动核对近 4 天已完场赛果入库，彻底杜绝因队列延迟漏复盘；13~23 点顺手推送飞书复盘卡（自动去重）
+    out["daily_review"] = run_daily_review(push_feishu=(13 <= h <= 23))
+    if 6 <= h <= 12:
         out["daily_morning"] = run_daily_brief("0730", "早间临场简报")
-    if 13 <= h <= 17:
-        out["daily_review"] = run_daily_review()
-    if 18 <= h <= 22:
+    if 18 <= h <= 23:
         out["daily_evening"] = run_daily_brief("1930", "次日早盘预告")
     out["prematch_1h"] = run_prematch_1h()
     out["web_filled"] = ensure_upcoming_predicted_for_web()
