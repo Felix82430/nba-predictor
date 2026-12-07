@@ -116,13 +116,76 @@ def analyze_nba_odds_trend(odds_history: List[Dict[str, Any]]) -> Dict[str, Any]
     }
 
 
+def apply_market_anchor(
+    base_margin: float,
+    base_total: float,
+    total_delta: float,
+    total_pace_adj: float,
+    odds_info: Dict[str, Any],
+    settings: Dict[str, Any],
+) -> tuple[float, float, Dict[str, Any]]:
+    """
+    v1.5 市场盘口贝叶斯锚定收缩：
+    - 无盘口时 100% 沿用纯基本面 + 体能/伤病
+    - 有赛前盘口时，将纯赛季基本面向市场隐含让分/总分适度收缩，再叠加体能/突发伤病增量，
+      并对超出合理边际的极端偏离做平滑软衰减，既防逆盘硬顶 7~8 分送独赢人头，又保留真实让分/大小分 Edge。
+    """
+    raw_margin = round(base_margin + total_delta, 2)
+    raw_total = round(max(192.0, min(262.0, base_total + total_pace_adj)), 2)
+
+    w_m = float(settings.get("market_anchor_margin_weight", 0.55))
+    w_t = float(settings.get("market_anchor_total_weight", 0.55))
+    d_scale = float(settings.get("market_anchor_delta_scale", 0.65))
+
+    def _soft_cap(dev: float, threshold: float, tail_slope: float = 0.35) -> float:
+        if abs(dev) <= threshold:
+            return dev
+        sign = 1.0 if dev >= 0 else -1.0
+        return sign * (threshold + (abs(dev) - threshold) * tail_slope)
+
+    mkt_margin = None
+    applied_margin = False
+    final_margin = raw_margin
+    if odds_info.get("spread_home") is not None:
+        mkt_margin = round(-float(odds_info["spread_home"]), 2)
+        pre_margin = (1.0 - w_m) * base_margin + w_m * mkt_margin + d_scale * total_delta
+        dev_m = _soft_cap(pre_margin - mkt_margin, threshold=5.5, tail_slope=0.35)
+        final_margin = round(mkt_margin + dev_m, 2)
+        applied_margin = True
+
+    mkt_total = None
+    applied_total = False
+    final_total = raw_total
+    if odds_info.get("total_line") is not None:
+        mkt_total = round(float(odds_info["total_line"]), 2)
+        pre_total = (1.0 - w_t) * base_total + w_t * mkt_total + d_scale * total_pace_adj
+        dev_t = _soft_cap(pre_total - mkt_total, threshold=7.5, tail_slope=0.35)
+        final_total = round(max(192.0, min(262.0, mkt_total + dev_t)), 2)
+        applied_total = True
+
+    anchor_info = {
+        "applied_margin": applied_margin,
+        "applied_total": applied_total,
+        "raw_margin": raw_margin,
+        "raw_total": raw_total,
+        "mkt_margin": mkt_margin,
+        "mkt_total": mkt_total,
+        "final_margin": final_margin,
+        "final_total": final_total,
+        "margin_shift": round(final_margin - raw_margin, 2),
+        "total_shift": round(final_total - raw_total, 2),
+    }
+    return final_margin, final_total, anchor_info
+
+
 def compute_nba_traffic_light(
     prob_home: float,
     final_margin: float,
     odds_info: Dict[str, Any],
     inj_info: Dict[str, Any],
+    raw_margin: Optional[float] = None,
 ) -> tuple[str, str]:
-    """NBA 三色红绿灯体检：拦截「伤病未知」「同向大分歧」「缺让分」「核心成疑」「盘口突跳」「方向打架」"""
+    """NBA 三色红绿灯体检：拦截「伤病未知」「同向大分歧」「缺让分」「核心成疑」「盘口突跳」「方向打架」「低赔蚊子肉提醒」"""
     has_star_q = bool(inj_info.get("has_star_questionable"))
     inj_status = str(inj_info.get("fetch_status") or "OK_CLEAN")
     inj_missing = inj_status in ("NOT_FETCHED", "FAILED")
@@ -143,15 +206,36 @@ def compute_nba_traffic_light(
     has_spread = odds_info.get("spread_home") is not None
     mkt_margin = -float(odds_info["spread_home"]) if has_spread else None
     margin_gap = abs(final_margin - mkt_margin) if mkt_margin is not None else None
+    raw_gap = abs(raw_margin - mkt_margin) if (raw_margin is not None and mkt_margin is not None) else None
+    raw_opposite_deep = bool(
+        raw_margin is not None
+        and mkt_margin is not None
+        and abs(mkt_margin) >= 3.5
+        and (raw_margin * mkt_margin < 0)
+        and raw_gap is not None
+        and raw_gap >= 7.5
+    )
+
+    rec_ml = "H" if prob_home >= 0.5 else "A"
+    rec_ml_odds = odds_info.get("home_ml") if rec_ml == "H" else odds_info.get("away_ml")
+    low_odds_warn = (
+        f"（⚠️独赢仅 @{float(rec_ml_odds):.2f} 属蚊子肉，严禁单买独赢，请专注让分/大小分）"
+        if (rec_ml_odds is not None and float(rec_ml_odds) < 1.35)
+        else ""
+    )
 
     if opposite and diff_pct >= 12.0:
         return "RED", f"⚠️ 看法严重打架！模型与机构主推胜负正好相反（概率差 {diff_pct:.1f}%），严防隐性伤停或放水，建议跳过。"
+    if raw_opposite_deep and raw_gap is not None and raw_gap >= 9.5:
+        return "RED", f"⚠️ 原始基本面与机构深盘严重对立（锚定前差 {raw_gap:.1f} 分），严防临场轮休或战意暗雷，建议跳过。"
     if odds_info.get("abnormal_move") and (diff_pct >= 8.0 or has_star_q):
         return "RED", f"⚠️ 临场盘口剧烈异动（让分变 {odds_info['spread_shift']:+.1f} 分）且存在不确定伤停，风险极高，建议观望。"
     if inj_missing:
         return "YELLOW", "🟡 官方伤病报告尚未核实（未采集或接口波动），暂停给绿灯稳胆，等待下次同步刷新。"
     if has_star_q and abs(final_margin) <= 6.5:
         return "YELLOW", "🟡 核心球星临场出战成疑（Questionable），胜负易被一人改变，建议等赛前 30 分钟最终名单！"
+    if raw_opposite_deep and raw_gap is not None:
+        return "YELLOW", f"🟡 原始基本面与机构让分分歧较大（锚定前差 {raw_gap:.1f} 分），已按盘口锚定校准，优先看受让/大小分，谨慎单买独赢。{low_odds_warn}"
     if opposite:
         return "YELLOW", f"🟡 模型与机构在焦灼局存在轻度分歧（概率差 {diff_pct:.1f}%），属五五开硬仗，轻仓或看让分/大小分。"
     if diff_pct >= 15.0:
@@ -159,17 +243,17 @@ def compute_nba_traffic_light(
     if not has_spread:
         return "YELLOW", f"🟡 已有独赢赔率但尚未开出完整让分盘（胜率差 {diff_pct:.1f}%），待盘口齐备后再确认稳胆。"
     if margin_gap is not None and margin_gap >= 5.5:
-        return "YELLOW", f"🟡 胜负方向一致，但模型分差与机构让分盘相差 {margin_gap:.1f} 分，警惕盘口诱导或大热倒灶。"
+        return "YELLOW", f"🟡 胜负方向一致，但模型分差与机构让分盘相差 {margin_gap:.1f} 分，警惕盘口诱导或大热倒灶。{low_odds_warn}"
     has_fresh_star = bool((inj_info.get("home") or {}).get("star_fresh_out") or (inj_info.get("away") or {}).get("star_fresh_out"))
-    inj_tail = "（核心突发伤停已计入模型扣分）" if has_fresh_star else "已核实无核心突发伤病暗雷"
-    return "GREEN", f"🟢 模型与全球机构高度共识（胜率仅差 {diff_pct:.1f}%，让分盘差 {margin_gap:.1f} 分），{inj_tail}。"
+    inj_tail = "核心突发伤停已计入模型扣分" if has_fresh_star else "已核实无核心突发伤病暗雷"
+    return "GREEN", f"🟢 模型与全球机构共识（胜率差 {diff_pct:.1f}%，让分盘差 {margin_gap:.1f} 分），{inj_tail}。{low_odds_warn}"
 
 
-def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
+def compute_nba_confidence(pred: Dict[str, Any], rec_ml_odds: Optional[float] = None) -> Dict[str, Any]:
     """
-    NBA 挤干水分把握度评分（0~100 分，严格沿用足球 v2.5 铁律）：
-    - 严禁把 55/45 焦灼局、伤病未核实场次、或缺让分盘场次虚标成稳胆
-    - 市场隐含胜率硬天花板闸门：<60% 封顶 65 分，<70% 封顶 74 分
+    NBA 挤干水分把握度评分（v1.5：盘口精选优先 + 严控 <1.35 蚊子肉独赢）：
+    - 严禁把 <1.35 蚊子肉独赢包装成“真稳胆独赢”诱导单买
+    - 突出让分精选 (Edge>=2.8) 与大小分精选 (Edge>=4.0) 的核心主推地位
     - 伤病未采集/拉取失败：封顶 68 分，严禁进 75+ 真稳胆池
     """
     ph = float(pred["prob_home"])
@@ -179,6 +263,14 @@ def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
     mh = pred.get("market_prob_home")
     ma = pred.get("market_prob_away")
     mkt_p = (float(mh) if rec == "H" else float(ma)) if (mh is not None and ma is not None) else None
+
+    if rec_ml_odds is None:
+        raw_od = pred.get("rec_ml_odds")
+        if raw_od is not None:
+            try:
+                rec_ml_odds = float(raw_od)
+            except Exception:
+                rec_ml_odds = None
 
     eff_p = min(rec_p, 0.5 * rec_p + 0.5 * mkt_p) if mkt_p is not None else rec_p
     # 1. 共识胜率基础分（0~52分）
@@ -230,37 +322,103 @@ def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
     if light == "RED":
         raw = min(raw, 35.0)
 
-    score = round(max(5.0, min(98.0, raw)), 1)
+    # 识别低赔蚊子肉独赢（赔率 < 1.35，或无实赔时市场隐含胜率 >= 74%）
+    is_ml_low_odds = bool(
+        (rec_ml_odds is not None and float(rec_ml_odds) < 1.35)
+        or (rec_ml_odds is None and mkt_p is not None and mkt_p >= 0.74)
+    )
 
-    # 判断是否命中「💎 让分精选」或「💎 大小分精选」
+    # 判断是否命中「💎 让分精选」或「🔥 大小分精选」（v1.5 盘口锚定收缩后等比校准阈值：让分 >=2.0 / 大小分 >=2.5）
     sp_edge = float(pred.get("spread_edge") or 0.0)
     ou_edge = float(pred.get("total_edge") or 0.0)
-    is_spread_play = bool(light != "RED" and pred.get("spread_pick") and sp_edge >= 2.8)
-    is_total_play = bool(light != "RED" and pred.get("total_pick") and ou_edge >= 4.0)
+    is_spread_play = bool(light != "RED" and pred.get("spread_pick") and sp_edge >= 2.0)
+    is_total_play = bool(light != "RED" and pred.get("total_pick") and ou_edge >= 2.5)
+
+    # 若是蚊子肉低赔独赢且无盘口精选，压低综合把握分防止霸占首页前排误导单买
+    if is_ml_low_odds and not (is_spread_play or is_total_play):
+        raw = min(raw, 62.0)
+
+    score = round(max(5.0, min(98.0, raw)), 1)
+    is_ml_banker = bool(
+        light == "GREEN"
+        and not is_ml_low_odds
+        and score >= 68.0
+        and abs(float(pred.get("final_margin") or 0.0)) >= 4.5
+        and (rec_ml_odds is None or 1.35 <= float(rec_ml_odds) <= 1.85)
+    )
+
+    # 决定该场第一主推玩法（盘口精选 > 合格价值独赢 > 常规让分/大小分参考）
+    if light == "RED":
+        primary_market = "SKIP"
+    elif is_spread_play and is_total_play:
+        primary_market = "SPREAD" if (sp_edge / 2.0) >= (ou_edge / 2.5) else "TOTAL"
+    elif is_spread_play:
+        primary_market = "SPREAD"
+    elif is_total_play:
+        primary_market = "TOTAL"
+    elif is_ml_banker or (not is_ml_low_odds and score >= 63.0):
+        primary_market = "ML"
+    elif pred.get("spread_pick"):
+        primary_market = "SPREAD"
+    elif pred.get("total_pick"):
+        primary_market = "TOTAL"
+    else:
+        primary_market = "ML"
 
     if light == "RED":
         stars, tier = "⭐", "🔴 高危分歧/变盘（建议跳过）"
         advice = "⚠️ 盘口异动或看法严重打架，严禁做稳胆或塞进串子。"
-    elif score >= 75:
-        stars, tier = "⭐⭐⭐⭐⭐", "🛡️ 真稳胆独赢"
-        advice = "✅ 实力+盘口高度共识，适合单场主攻或做 2 串 1 稳胆打底。"
+    elif is_spread_play or is_total_play:
+        stars = "⭐⭐⭐⭐⭐" if light == "GREEN" else "⭐⭐⭐⭐"
+        pick_nm = "让分精选" if primary_market == "SPREAD" else "大小分精选"
+        tier = f"💎 {pick_nm}主推"
+        if is_ml_low_odds:
+            advice = f"💎 重点主攻【{pick_nm}】！独赢赔率过低（<1.35蚊子肉）严禁单买独赢。"
+        elif is_ml_banker:
+            advice = f"💎 盘口【{pick_nm}】与价值独赢双达标，优先看让分/大小分主推。"
+        else:
+            advice = f"💎 模型相对盘口存在明显分差优势，优先主攻【{pick_nm}】，不强搏独赢。"
+    elif is_ml_low_odds:
+        stars, tier = "⭐⭐", "⚠️ 低赔蚊子肉（勿单买独赢）"
+        advice = "⚠️ 独赢赔率低于 1.35，爆冷一次需连中 5 场回本；严禁单买独赢，仅参考让分/大小分。"
+    elif is_ml_banker and score >= 75:
+        stars, tier = "⭐⭐⭐⭐⭐", "🛡️ 价值稳胆独赢(≥1.35)"
+        advice = "✅ 赔率合理（≥1.35）且实力/盘口共识，可单场主攻或做 2 串 1 稳胆打底。"
     elif score >= 63:
         stars, tier = "⭐⭐⭐⭐", "🔥 强势主攻档"
-        advice = "👍 方向清晰、优势明显，可重点看独赢或结合让分盘参考。"
-    elif is_spread_play or is_total_play:
-        stars, tier = "⭐⭐⭐", "💎 盘口精选档（让分/大小分）"
-        advice = "💎 胜负偏胶着，但让分/大小分存在明显分差优势，优先看盘口精选。"
+        advice = "👍 方向清晰、赔率具备博弈性价比，可结合让分盘重点参考。"
     else:
         stars, tier = "⭐⭐", "⚖️ 焦灼博弈局（轻仓/观望）"
-        advice = "⚖️ 双方实力接近，不建议拿来硬凑串子。"
+        advice = "⚖️ 双方实力接近且暂无突出盘口优势，不建议硬凑串子。"
+
+    # 首页与飞书排序权重：盘口精选与绿灯价值稳胆置顶，红灯压底
+    rank_score = score
+    if light == "RED":
+        rank_score = min(rank_score, 25.0)
+    else:
+        if is_spread_play:
+            rank_score += 24.0 + min(12.0, sp_edge * 2.0)
+        if is_total_play:
+            rank_score += 18.0 + min(10.0, ou_edge * 1.2)
+        if is_ml_banker:
+            rank_score += 15.0
+        if light == "GREEN":
+            rank_score += 6.0
+        if is_ml_low_odds and not (is_spread_play or is_total_play):
+            rank_score -= 10.0
 
     return {
         "score": score,
+        "rank_score": round(rank_score, 1),
         "stars": stars,
         "tier": tier,
         "play_advice": advice,
+        "primary_market": primary_market,
         "is_spread_play": is_spread_play,
         "is_total_play": is_total_play,
+        "is_ml_banker": is_ml_banker,
+        "is_ml_low_odds": is_ml_low_odds,
+        "rec_ml_odds": round(float(rec_ml_odds), 2) if rec_ml_odds is not None else None,
     }
 
 
@@ -385,14 +543,16 @@ def predict_nba_game(
         - 0.40 * (injuries["home"]["penalty"] + injuries["away"]["penalty"]),
         2,
     )
-    final_margin = round(base_margin + total_delta, 2)
-    final_total = round(max(192.0, min(262.0, base_total + total_pace_adj)), 2)
-    final_h_pts = round(0.5 * (final_total + final_margin), 1)
-    final_a_pts = round(0.5 * (final_total - final_margin), 1)
 
-    # 3. 第 3 层：仅读取赛前赔率快照（杜绝开球后滚球污染） + 市场正态映射 + 红绿灯与同向正 EV
+    # 3. 第 3 层：仅读取赛前赔率快照（杜绝开球后滚球污染） + v1.5 市场盘口贝叶斯锚定 + 市场正态映射
     odds_hist = get_odds_history(gid, before_utc=game.get("kickoff_utc"))
     odds_info = analyze_nba_odds_trend(odds_hist)
+
+    final_margin, final_total, anchor_info = apply_market_anchor(
+        base_margin, base_total, total_delta, total_pace_adj, odds_info, settings
+    )
+    final_h_pts = round(0.5 * (final_total + final_margin), 1)
+    final_a_pts = round(0.5 * (final_total - final_margin), 1)
 
     proj = project_nba_markets(
         final_h_pts,
@@ -403,14 +563,17 @@ def predict_nba_game(
         total_line=odds_info.get("total_line"),
     )
 
-    light, light_note = compute_nba_traffic_light(proj["prob_home"], final_margin, odds_info, injuries)
+    light, light_note = compute_nba_traffic_light(
+        proj["prob_home"], final_margin, odds_info, injuries, raw_margin=anchor_info["raw_margin"]
+    )
 
-    # 吸取足球教训：仅保留【与主推同方向】或【让分/大小分真实边际 Edge】的正 EV，彻底屏蔽 10 倍弱队反向假 EV 噪音！
+    # 吸取教训：仅保留【合理赔率独赢(>=1.35)】或【让分/大小分真实边际 Edge】的正 EV，屏蔽低赔蚊子肉与反向假 EV！
     ev_items = []
     rec_ml = proj["recommended_ml"]
     rec_ml_prob = proj["prob_home"] if rec_ml == "H" else proj["prob_away"]
     rec_ml_odds = odds_info.get("home_ml") if rec_ml == "H" else odds_info.get("away_ml")
-    if rec_ml_odds and float(rec_ml_odds) > 1.05:
+    min_ml_od = float(settings.get("ml_min_value_odds", 1.35))
+    if rec_ml_odds and float(rec_ml_odds) >= min_ml_od:
         ev_ml = round((rec_ml_prob * float(rec_ml_odds) - 1.0) * 100.0, 1)
         if ev_ml >= 3.0 and rec_ml_prob >= 0.45:
             ev_items.append({"market": "独赢", "label": f"{'主胜' if rec_ml=='H' else '客胜'} @{rec_ml_odds:.2f}", "ev_pct": ev_ml})
@@ -418,14 +581,14 @@ def predict_nba_game(
         sp_odds = odds_info.get("spread_home_odds") if proj["spread_pick"] == "HOME_COVER" else odds_info.get("spread_away_odds")
         if sp_odds and float(sp_odds) > 1.05:
             ev_sp = round((proj["spread_prob"] * float(sp_odds) - 1.0) * 100.0, 1)
-            if ev_sp >= 3.5 and (proj["spread_edge"] or 0.0) >= 2.5:
+            if ev_sp >= 3.0 and (proj["spread_edge"] or 0.0) >= 2.0:
                 sp_zh = f"{to_cn_team(h_ab)}{proj['spread_line']:+.1f}" if proj["spread_pick"] == "HOME_COVER" else f"{to_cn_team(a_ab)}{-proj['spread_line']:+.1f}"
                 ev_items.append({"market": "让分", "label": f"{sp_zh} @{float(sp_odds):.2f}", "ev_pct": ev_sp})
     if proj["total_pick"] and proj["total_prob"]:
         ou_odds = odds_info.get("over_odds") if proj["total_pick"] == "OVER" else odds_info.get("under_odds")
         if ou_odds and float(ou_odds) > 1.05:
             ev_ou = round((proj["total_prob"] * float(ou_odds) - 1.0) * 100.0, 1)
-            if ev_ou >= 3.5 and (proj["total_edge"] or 0.0) >= 3.5:
+            if ev_ou >= 3.0 and (proj["total_edge"] or 0.0) >= 2.5:
                 ou_zh = f"大分(>{proj['total_line']})" if proj["total_pick"] == "OVER" else f"小分(<{proj['total_line']})"
                 ev_items.append({"market": "大小分", "label": f"{ou_zh} @{float(ou_odds):.2f}", "ev_pct": ev_ou})
     ev_items.sort(key=lambda x: x["ev_pct"], reverse=True)
@@ -446,8 +609,9 @@ def predict_nba_game(
         "total_pick": proj["total_pick"],
         "total_edge": proj["total_edge"],
         "injuries": injuries,
+        "rec_ml_odds": rec_ml_odds,
     }
-    conf = compute_nba_confidence(temp_pred)
+    conf = compute_nba_confidence(temp_pred, rec_ml_odds=rec_ml_odds)
 
     all_intel = list(manual_items)
     if abs(fatigue["fatigue_delta"]) >= 0.5:
@@ -460,10 +624,18 @@ def predict_nba_game(
     disp_h = int(round(final_h_pts))
     disp_a = int(round(final_a_pts))
     if disp_h == disp_a:
+        raw_sum = final_h_pts + final_a_pts
+        # 优先贴近真实总分：比较胜方+1 与 负方-1 哪个更接近 raw_sum
         if rec_ml == "H":
-            disp_h += 1
+            if abs((disp_h + disp_a - 1) - raw_sum) <= abs((disp_h + disp_a + 1) - raw_sum):
+                disp_a -= 1
+            else:
+                disp_h += 1
         else:
-            disp_a += 1
+            if abs((disp_h + disp_a - 1) - raw_sum) <= abs((disp_h + disp_a + 1) - raw_sum):
+                disp_h -= 1
+            else:
+                disp_a += 1
     summary_text = (
         f"预计比分 {a_cn}(客) {disp_a}:{disp_h} {h_cn}(主)（净胜{final_margin:+.1f} / 总分{final_total:.1f}）| "
         f"独赢主推 {ml_zh}（{rec_ml_prob*100:.1f}%）| 把握 {conf['score']:.0f}分 {conf['tier']}"
@@ -516,6 +688,7 @@ def predict_nba_game(
                 "fetched_at": injuries.get("fetched_at"),
                 "source": injuries.get("source"),
                 "odds_captured_at": odds_info.get("latest_captured_at"),
+                "market_anchor": anchor_info,
                 "last5": summary_data.get("last5") or {},
                 "espn_bpi": summary_data.get("espn_bpi") or {},
                 "standings_home": NBA_CACHE.standings.get(h_ab) or {},

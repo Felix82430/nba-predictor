@@ -102,18 +102,18 @@ def _lock_upcoming_nba_parlays(games_out: List[Dict[str, Any]]) -> None:
                 }
             )
 
-        # 1. 稳健胜负 2 串 1：绿灯 + 把握 ≥ 68 + 预计分差 ≥ 4.5 + 赔率 1.18~1.70
+        # 1. 价值胜负 2 串 1：绿灯 + 把握 ≥ 68 + 预计分差 ≥ 4.5 + 赔率 1.35~1.80（彻底剔除 <1.35 蚊子肉！）
         bankers = [
             x for x in cands
             if x["light"] == "GREEN" and x["sc"] >= 68.0 and x["margin_abs"] >= 4.5
-            and x["ml_odd"] and 1.18 <= x["ml_odd"] <= 1.70
+            and x["ml_odd"] and 1.35 <= x["ml_odd"] <= 1.80
         ]
         bankers.sort(key=lambda x: x["sc"], reverse=True)
         if len(bankers) >= 2:
             legs = bankers[:2]
             comb = round(legs[0]["ml_odd"] * legs[1]["ml_odd"], 2)
             save_parlay_snapshot(
-                day, "稳健胜负 2串1", "ml",
+                day, "价值胜负 2串1", "ml",
                 [
                     {
                         "game_id": x["g"]["game_id"],
@@ -157,8 +157,8 @@ def _lock_upcoming_nba_parlays(games_out: List[Dict[str, Any]]) -> None:
                     comb,
                 )
 
-        # 3. 让分精选 2 串 1（严格宁缺毋滥：至少 2 场 Edge >= 2.8 分、有真实水位且非红灯）
-        sp_pool = [x for x in cands if x["sp_label"] and x["sp_odd"] and x["sp_edge"] >= 2.8]
+        # 3. 让分精选 2 串 1（v1.5 锚定校准门槛：至少 2 场 Edge >= 2.0 分、有真实水位且非红灯）
+        sp_pool = [x for x in cands if x["sp_label"] and x["sp_odd"] and x["sp_edge"] >= 2.0]
         sp_pool.sort(key=lambda x: x["sp_edge"], reverse=True)
         if len(sp_pool) >= 2:
             legs = sp_pool[:2]
@@ -180,8 +180,8 @@ def _lock_upcoming_nba_parlays(games_out: List[Dict[str, Any]]) -> None:
                 comb,
             )
 
-        # 4. 大小分精选 2 串 1（至少 2 场 Edge >= 4.0 分、有真实水位且非红灯）
-        ou_pool = [x for x in cands if x["ou_label"] and x["ou_odd"] and x["ou_edge"] >= 4.0]
+        # 4. 大小分精选 2 串 1（v1.5 锚定校准门槛：至少 2 场 Edge >= 2.5 分、有真实水位且非红灯）
+        ou_pool = [x for x in cands if x["ou_label"] and x["ou_odd"] and x["ou_edge"] >= 2.5]
         ou_pool.sort(key=lambda x: x["ou_edge"], reverse=True)
         if len(ou_pool) >= 2:
             legs = ou_pool[:2]
@@ -242,7 +242,9 @@ def export_static_site() -> Dict[str, Any]:
 
         pred_clean = None
         if pred:
-            conf = compute_nba_confidence(pred)
+            last_od = odds_hist[-1] if odds_hist else {}
+            rec_ml_od = last_od.get("home_ml") if pred.get("recommended_ml") == "H" else last_od.get("away_ml")
+            conf = compute_nba_confidence(pred, rec_ml_odds=rec_ml_od)
             created_bjt = ""
             try:
                 created_bjt = (
@@ -473,8 +475,8 @@ NBA_HTML = r"""<!DOCTYPE html>
 
     <div id="sec-games" class="sec active">
       <div class="box" style="padding:8px 11px;font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.6;">
-        <div><strong style="color:#e2e8f0;">📖 一眼看懂：</strong>卡片左侧竖条 <span style="color:#4ade80;font-weight:700;">🟢绿灯</span>=模型与盘口共识(优先看) ｜ <span style="color:#fbbf24;font-weight:700;">🟡黄灯</span>=轻度分歧或球星出战成疑 ｜ <span style="color:#f87171;font-weight:700;">🔴红灯</span>=看法打架/异常变盘(建议跳过)</div>
-        <div><strong style="color:#fde047;">🟨 金黄亮框：</strong>代表<strong style="color:#fde047;">高优势精选盘口</strong>（<strong style="color:#7dd3fc;">💎让分精选</strong>=模型与庄家差≥2.8分 ｜ <strong style="color:#fb923c;">🔥大小分精选</strong>=差≥4.0分）；灰框为常规参考，全部严格 2 选 1 单选。</div>
+        <div><strong style="color:#e2e8f0;">📖 一眼看懂（v1.5 盘口主推版）：</strong>卡片左侧竖条 <span style="color:#4ade80;font-weight:700;">🟢绿灯</span>=模型与盘口共识 ｜ <span style="color:#fbbf24;font-weight:700;">🟡黄灯</span>=轻度分歧或核心成疑 ｜ <span style="color:#f87171;font-weight:700;">🔴红灯</span>=看法打架/异动(建议跳过)</div>
+        <div><strong style="color:#fde047;">🟨 金黄亮框 = NBA 核心主推位：</strong>优先看 <strong style="color:#7dd3fc;">① 💎让分精选</strong>（锚定后盘口差≥2.0分）与 <strong style="color:#fb923c;">② 🔥大小分精选</strong>（差≥2.5分）；<strong style="color:#f87171;">独赢赔率 &lt; 1.35 为低赔蚊子肉，严禁单买</strong>。</div>
       </div>
       <div class="bar" id="filterBar">
         <button class="chip active" data-st="SCHEDULED" onclick="setStatus('SCHEDULED', this)">即将开赛</button>
@@ -482,9 +484,9 @@ NBA_HTML = r"""<!DOCTYPE html>
         <button class="chip" data-st="ALL" onclick="setStatus('ALL', this)">全部场次</button>
         <span style="color:var(--border);">|</span>
         <button class="chip active" data-pl="ALL" onclick="setPool('ALL', this)">全部池</button>
-        <button class="chip" data-pl="BANKER" onclick="setPool('BANKER', this)">🛡️ 真稳胆独赢</button>
         <button class="chip" data-pl="SPREAD" onclick="setPool('SPREAD', this)">💎 让分精选</button>
         <button class="chip" data-pl="TOTAL" onclick="setPool('TOTAL', this)">🔥 大小分精选</button>
+        <button class="chip" data-pl="BANKER" onclick="setPool('BANKER', this)">🛡️ 价值独赢(≥1.35)</button>
       </div>
       <div id="parlayWrap"></div>
       <div class="cards" id="gamesGrid"></div>
@@ -559,10 +561,13 @@ NBA_HTML = r"""<!DOCTYPE html>
       const strong = btTiers.filter(t => !t.tier.includes('五五开'));
       const stHits = strong.reduce((s, x) => s + x.hits, 0);
       const stTot = strong.reduce((s, x) => s + x.total, 0);
+      const spProf = rs.spread_profit;
+      const ouProf = rs.total_ou_profit;
+      const mlProf = rs.ml_profit;
       document.getElementById('kpiGrid').innerHTML = `
-        <div class="kpi"><div class="kpi-lbl">即将开赛 NBA</div><div class="kpi-val">${ov.upcoming_games ?? 0} 场</div><div class="kpi-sub">三盘快照 ${ov.odds_snapshots ?? 0} 条</div></div>
-        <div class="kpi"><div class="kpi-lbl">实盘独赢命中</div><div class="kpi-val">${rs.total ? (rs.ml_acc*100).toFixed(1)+'%' : '公证启跑'}</div><div class="kpi-sub">${rs.total ? `${rs.ml_hits}/${rs.total} · 让分 ${rs.spread_acc!=null?(rs.spread_acc*100).toFixed(0)+'%':'-'}` : `自 ${DATA.audit_start_date} 起锁单公证`}</div></div>
-        <div class="kpi"><div class="kpi-lbl">单场均注100元</div><div class="kpi-val" style="color:${(rs.ml_profit||0)>=0?'#4ade80':'#f87171'};">${rs.total && rs.ml_profit!=null ? `${rs.ml_profit>=0?'+':''}${rs.ml_profit}元` : '待首日结算'}</div><div class="kpi-sub">${rs.total && rs.ml_roi!=null ? `回报率(ROI) ${rs.ml_roi>=0?'+':''}${rs.ml_roi}%` : '绝不事后改单'}</div></div>
+        <div class="kpi"><div class="kpi-lbl">即将开赛 NBA</div><div class="kpi-val">${ov.upcoming_games ?? 0} 场</div><div class="kpi-sub">已锁盘 ${ov.locked_predictions ?? 0} 场 · 快照 ${ov.odds_snapshots ?? 0} 条</div></div>
+        <div class="kpi"><div class="kpi-lbl">实盘让分(ATS) · 主战绩</div><div class="kpi-val" style="color:#4ade80;">${rs.spread_total ? (rs.spread_acc*100).toFixed(1)+'%' : '公证启跑'}</div><div class="kpi-sub">${rs.spread_total ? `让分 ${rs.spread_hits}/${rs.spread_total} · 大小 ${rs.total_ou_acc!=null?(rs.total_ou_acc*100).toFixed(0)+'%':'-'} · 独赢 ${(rs.ml_acc*100).toFixed(0)}%` : `自 ${DATA.audit_start_date} 起锁单公证`}</div></div>
+        <div class="kpi"><div class="kpi-lbl">让分均注100元（主推）</div><div class="kpi-val" style="color:${(spProf||0)>=0?'#4ade80':'#f87171'};">${spProf!=null ? `${spProf>=0?'+':''}${spProf}元` : '待结算'}</div><div class="kpi-sub">${spProf!=null ? `ROI ${rs.spread_roi>=0?'+':''}${rs.spread_roi}% · 大小 ${ouProf!=null?(ouProf>=0?'+':'')+ouProf:'-'} · 独赢 ${mlProf!=null?(mlProf>=0?'+':'')+mlProf:'-'}` : '绝不事后改单'}</div></div>
         <div class="kpi"><div class="kpi-lbl">本赛季无作弊回测</div><div class="kpi-val" style="color:#facc15;">${bt.ml_accuracy ? (bt.ml_accuracy*100).toFixed(1)+'%' : '-'}</div><div class="kpi-sub">${bt.total_games||0}场 · 主攻档 ${stTot ? (stHits/stTot*100).toFixed(1)+'%' : '-'}</div></div>
       `;
     }
@@ -597,51 +602,60 @@ NBA_HTML = r"""<!DOCTYPE html>
         return { g, p, c, sc: c.score || 0, light: p.traffic_light, mAbs: Math.abs(p.final_margin || 0), mlOdd, mlLbl, spLbl, spOdd, spEdge: p.spread_edge || 0, ouLbl, ouOdd, ouEdge: p.total_edge || 0 };
       });
 
-      const bankers = cands.filter(x => x.light === 'GREEN' && x.sc >= 68 && x.mAbs >= 4.5 && x.mlOdd >= 1.18 && x.mlOdd <= 1.70).sort((a,b) => b.sc - a.sc);
-      const spElites = cands.filter(x => x.spLbl && x.spOdd && x.spEdge >= 2.8).sort((a,b) => b.spEdge - a.spEdge);
-      const ouElites = cands.filter(x => x.ouLbl && x.ouOdd && x.ouEdge >= 4.0).sort((a,b) => b.ouEdge - a.ouEdge);
+      const bankers = cands.filter(x => x.light === 'GREEN' && x.sc >= 68 && x.mAbs >= 4.5 && x.mlOdd >= 1.35 && x.mlOdd <= 1.80).sort((a,b) => b.sc - a.sc);
+      const spElites = cands.filter(x => x.spLbl && x.spOdd && x.spEdge >= 2.0).sort((a,b) => b.spEdge - a.spEdge);
+      const ouElites = cands.filter(x => x.ouLbl && x.ouOdd && x.ouEdge >= 2.5).sort((a,b) => b.ouEdge - a.ouEdge);
 
       const cards = [];
-      if (bankers.length >= 2) {
-        const legs = bankers.slice(0,2);
-        const comb = (legs[0].mlOdd * legs[1].mlOdd).toFixed(2);
-        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>🛡️ 稳健胜负 2串1</strong><span class="badge b-green">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (${x.sc.toFixed(0)}分)</span><strong>${x.mlLbl} @${x.mlOdd.toFixed(2)}</strong></div>`).join('')}</div>`);
-      } else {
-        cards.push(`<div class="parlay-card"><strong>🛡️ 稳健胜负 2串1（宁缺毋滥）</strong><div style="font-size:12px;color:#fbbf24;margin-top:6px;">🛑 当前真稳胆仅 ${bankers.length} 场（不足 2 场），今日不出稳健胜负串，绝不拿五五开硬凑！</div></div>`);
-      }
-
       if (spElites.length >= 2) {
         const legs = spElites.slice(0,2);
         const comb = (legs[0].spOdd * legs[1].spOdd).toFixed(2);
-        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>💎 让分精选 2串1</strong><span class="badge b-gold">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (优势+${x.spEdge.toFixed(1)}分)</span><strong>${x.spLbl}</strong></div>`).join('')}</div>`);
+        cards.push(`<div class="parlay-card" style="border-color:rgba(250,204,21,.55);"><div style="display:flex;justify-content:space-between;"><strong>💎 让分精选 2串1（主推）</strong><span class="badge b-gold">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (优势+${x.spEdge.toFixed(1)}分)</span><strong>${x.spLbl} @${x.spOdd.toFixed(2)}</strong></div>`).join('')}</div>`);
+      } else {
+        cards.push(`<div class="parlay-card"><strong>💎 让分精选 2串1（宁缺毋滥）</strong><div style="font-size:12px;color:var(--muted);margin-top:6px;">当前让分高优势场次 ${spElites.length} 场（需 ≥2 场且优势 ≥2.0 分），暂不硬凑。</div></div>`);
       }
       if (ouElites.length >= 2) {
         const legs = ouElites.slice(0,2);
         const comb = (legs[0].ouOdd * legs[1].ouOdd).toFixed(2);
-        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>🔥 大小分精选 2串1</strong><span class="badge b-gold">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (优势+${x.ouEdge.toFixed(1)}分)</span><strong>${x.ouLbl}</strong></div>`).join('')}</div>`);
+        cards.push(`<div class="parlay-card" style="border-color:rgba(251,146,60,.55);"><div style="display:flex;justify-content:space-between;"><strong>🔥 大小分精选 2串1</strong><span class="badge b-gold">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (优势+${x.ouEdge.toFixed(1)}分)</span><strong>${x.ouLbl} @${x.ouOdd.toFixed(2)}</strong></div>`).join('')}</div>`);
+      }
+      if (bankers.length >= 2) {
+        const legs = bankers.slice(0,2);
+        const comb = (legs[0].mlOdd * legs[1].mlOdd).toFixed(2);
+        cards.push(`<div class="parlay-card"><div style="display:flex;justify-content:space-between;"><strong>🛡️ 价值胜负 2串1 (≥1.35)</strong><span class="badge b-green">${comb}倍</span></div>${legs.map(x=>`<div class="parlay-leg" onclick="openSheet('${x.g.game_id}')"><span>${x.g.away_team_cn}@${x.g.home_team_cn} (${x.sc.toFixed(0)}分)</span><strong>${x.mlLbl} @${x.mlOdd.toFixed(2)}</strong></div>`).join('')}</div>`);
+      } else {
+        cards.push(`<div class="parlay-card"><strong>🛡️ 价值胜负 2串1 (剔除&lt;1.35蚊子肉)</strong><div style="font-size:12px;color:#fbbf24;margin-top:6px;">🛑 符合 ≥1.35 赔率的真稳胆仅 ${bankers.length} 场，今日不出独赢串，优先看让分/大小分！</div></div>`);
       }
 
-      wrap.innerHTML = `<div class="parlay-wrap"><div style="font-size:13px;font-weight:800;color:#fed7aa;">🧩 NBA 硬核单选配串参考（2选1 · 全中才算红，错1场返0元 · 宁缺毋滥）</div><div class="parlay-grid">${cards.join('')}</div></div>`;
+      wrap.innerHTML = `<div class="parlay-wrap"><div style="font-size:13px;font-weight:800;color:#fed7aa;">🧩 NBA 硬核单选配串参考（优先让分/大小分 · 剔除&lt;1.35蚊子肉 · 全中才算红）</div><div class="parlay-grid">${cards.join('')}</div></div>`;
     }
 
     function formatProjScore(awayPts, homePts, recMl) {
-      let a = Math.round(Number(awayPts) || 0);
-      let h = Math.round(Number(homePts) || 0);
+      const fa = Number(awayPts) || 0;
+      const fh = Number(homePts) || 0;
+      let a = Math.round(fa);
+      let h = Math.round(fh);
       if (a === h) {
-        if (recMl === 'A') a += 1;
-        else h += 1;
+        const rawSum = fa + fh;
+        if (recMl === 'A') {
+          if (Math.abs((a + h - 1) - rawSum) <= Math.abs((a + h + 1) - rawSum)) h -= 1;
+          else a += 1;
+        } else {
+          if (Math.abs((a + h - 1) - rawSum) <= Math.abs((a + h + 1) - rawSum)) a -= 1;
+          else h += 1;
+        }
       }
       return `${a}:${h}`;
     }
 
     function renderGames() {
       let list = (DATA.games || []).filter(g => curStatus === 'ALL' ? true : (curStatus === 'SCHEDULED' ? (g.status === 'SCHEDULED' || g.status === 'LIVE') : g.status === 'FINISHED'));
-      if (curPool === 'BANKER') list = list.filter(g => g.prediction && g.prediction.traffic_light === 'GREEN' && (g.prediction.confidence?.score||0) >= 68);
+      if (curPool === 'BANKER') list = list.filter(g => g.prediction && g.prediction.confidence?.is_ml_banker);
       if (curPool === 'SPREAD') list = list.filter(g => g.prediction && g.prediction.confidence?.is_spread_play);
       if (curPool === 'TOTAL') list = list.filter(g => g.prediction && g.prediction.confidence?.is_total_play);
 
       if (curStatus === 'SCHEDULED') {
-        list.sort((a,b) => ((b.prediction?.confidence?.score)||-1) - ((a.prediction?.confidence?.score)||-1));
+        list.sort((a,b) => ((b.prediction?.confidence?.rank_score ?? b.prediction?.confidence?.score) || -1) - ((a.prediction?.confidence?.rank_score ?? a.prediction?.confidence?.score) || -1));
       }
       renderParlays(list);
 
@@ -696,9 +710,9 @@ NBA_HTML = r"""<!DOCTYPE html>
                 <span>主胜 ${(p.prob_home*100).toFixed(1)}%</span>
               </div>
               <div class="tri-grid">
-                <div class="tri-box"><span>① 独赢单选</span><strong>${mlSide}${mlOdd?` @${mlOdd.toFixed(2)}`:''}</strong><span style="color:#4ade80;">胜率 ${mlProb}</span></div>
-                <div class="tri-box ${c.is_spread_play?'elite':''}"><span style="${c.is_spread_play?'color:#fde047;font-weight:700;':''}">${c.is_spread_play?'② 💎 让分精选':'② 让分参考'}</span><strong>${spTxt}</strong><span style="color:var(--blue);">${p.spread_prob?`${(p.spread_prob*100).toFixed(0)}% (差+${(p.spread_edge||0).toFixed(1)})`:'-'}</span></div>
-                <div class="tri-box ${c.is_total_play?'elite':''}"><span style="${c.is_total_play?'color:#fde047;font-weight:700;':''}">${c.is_total_play?'③ 🔥 大小分精选':'③ 大小分参考'}</span><strong>${ouTxt}</strong><span style="color:#fb923c;">${p.total_prob?`${(p.total_prob*100).toFixed(0)}% (差+${(p.total_edge||0).toFixed(1)})`:'-'}</span></div>
+                <div class="tri-box ${c.is_spread_play?'elite':''}"><span style="${c.is_spread_play?'color:#fde047;font-weight:700;':''}">${c.is_spread_play?'① 💎 让分精选':'① 让分参考'}</span><strong>${spTxt}</strong><span style="color:var(--blue);">${p.spread_prob?`${(p.spread_prob*100).toFixed(0)}% (差+${(p.spread_edge||0).toFixed(1)})`:'-'}</span></div>
+                <div class="tri-box ${c.is_total_play?'elite':''}"><span style="${c.is_total_play?'color:#fde047;font-weight:700;':''}">${c.is_total_play?'② 🔥 大小分精选':'② 大小分参考'}</span><strong>${ouTxt}</strong><span style="color:#fb923c;">${p.total_prob?`${(p.total_prob*100).toFixed(0)}% (差+${(p.total_edge||0).toFixed(1)})`:'-'}</span></div>
+                <div class="tri-box ${c.is_ml_banker?'elite':''}" style="${c.is_ml_low_odds?'opacity:.78;border-color:rgba(248,113,113,.35);':''}"><span style="${c.is_ml_banker?'color:#4ade80;font-weight:700;':(c.is_ml_low_odds?'color:#f87171;':'')}">${c.is_ml_banker?'③ 🛡️ 价值独赢':(c.is_ml_low_odds?'③ 独赢(低赔)':'③ 独赢参考')}</span><strong>${mlSide}${mlOdd?` @${mlOdd.toFixed(2)}`:''}</strong><span style="color:${c.is_ml_low_odds?'#f87171':'#4ade80'};">${c.is_ml_low_odds?'⚠️低赔勿单买':`胜率 ${mlProb}`}</span></div>
               </div>
               <div class="pill-row">
                 <span style="font-size:11px;color:var(--muted);">胜分差前2:</span>
@@ -775,6 +789,7 @@ NBA_HTML = r"""<!DOCTYPE html>
           <h4>🎯 综合研判（${c.stars} ${c.score.toFixed(0)}分 · ${c.tier}）</h4>
           <div style="font-size:13px;color:#fbbf24;font-weight:700;margin-bottom:6px;">${c.play_advice || ''}</div>
           <div style="font-size:12px;margin-bottom:4px;">预计比分：<strong>${g.away_team_cn}(客) ${formatProjScore(p.final_away_pts, p.final_home_pts, p.recommended_ml)} ${g.home_team_cn}(主)</strong>（精确 ${p.final_away_pts.toFixed(1)}:${p.final_home_pts.toFixed(1)} · 底盘 ${p.base_away_pts.toFixed(1)}:${p.base_home_pts.toFixed(1)} · 体能 ${p.fatigue_delta>=0?'+':''}${p.fatigue_delta} · 伤停 ${p.injury_delta>=0?'+':''}${p.injury_delta}）</div>
+          ${inj.market_anchor && (inj.market_anchor.applied_margin || inj.market_anchor.applied_total) ? `<div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">📐 盘口锚定校准：纯基本面主净胜 ${inj.market_anchor.raw_margin>=0?'+':''}${inj.market_anchor.raw_margin} / 总分 ${inj.market_anchor.raw_total} → 结合盘口(${inj.market_anchor.mkt_margin!=null?(inj.market_anchor.mkt_margin>=0?'+':'')+inj.market_anchor.mkt_margin:'-'} / ${inj.market_anchor.mkt_total??'-'})校准为 <strong>${inj.market_anchor.final_margin>=0?'+':''}${inj.market_anchor.final_margin} / ${inj.market_anchor.final_total}</strong></div>` : ''}
           <div style="font-size:12px;color:var(--blue);">${p.traffic_note || ''}</div>
           <div style="font-size:12px;color:var(--muted);margin-top:4px;">${p.odds_trend_note || ''}</div>
           ${ev.best_value ? `<div style="margin-top:6px;"><span class="badge b-green">💎 同向正EV高性价比：${ev.best_value.market} ${ev.best_value.label} (+${ev.best_value.ev_pct}%)</span></div>` : ''}
@@ -832,13 +847,15 @@ NBA_HTML = r"""<!DOCTYPE html>
 
       wrap.innerHTML = `
         <div class="box">
-          <h4>🏆 NBA 四维实盘战绩汇总（共 ${rs.total} 场 · 公证期自 ${rs.audit_start_date} 起）</h4>
+          <h4>🏆 NBA 四维实盘战绩汇总（共 ${rs.total} 场 · 已锁盘 ${rs.locked_count||0}/${rs.total} 场 · 公证期自 ${rs.audit_start_date} 起）</h4>
           <div class="pill-row">
-            <span class="badge b-green">独赢胜负 ${rs.ml_hits}/${rs.total} (${(rs.ml_acc*100).toFixed(1)}%)</span>
-            <span class="badge b-gold">让分(ATS) ${rs.spread_total?`${rs.spread_hits}/${rs.spread_total} (${(rs.spread_acc*100).toFixed(1)}%)`:'-'}</span>
-            <span class="badge b-gold">大小分 ${rs.total_ou_count?`${rs.total_ou_hits}/${rs.total_ou_count} (${(rs.total_ou_acc*100).toFixed(1)}%)`:'-'}</span>
-            <span class="badge b-muted">前2胜分差 ${rs.band_top2_hits}/${rs.total} (${(rs.band_top2_acc*100).toFixed(1)}%)</span>
+            <span class="badge b-gold">💎 让分(ATS) ${rs.spread_total?`${rs.spread_hits}/${rs.spread_total} (${(rs.spread_acc*100).toFixed(1)}%)`:'-'}</span>
+            ${rs.spread_profit!=null?`<span class="badge ${rs.spread_profit>=0?'b-green':'b-red'}">让分均注100元 ${rs.spread_profit>=0?'+':''}${rs.spread_profit}元 (ROI ${rs.spread_roi>=0?'+':''}${rs.spread_roi}%)</span>`:''}
+            <span class="badge b-gold">🔥 大小分 ${rs.total_ou_count?`${rs.total_ou_hits}/${rs.total_ou_count} (${(rs.total_ou_acc*100).toFixed(1)}%)`:'-'}</span>
+            ${rs.total_ou_profit!=null?`<span class="badge ${rs.total_ou_profit>=0?'b-green':'b-red'}">大小均注100元 ${rs.total_ou_profit>=0?'+':''}${rs.total_ou_profit}元 (ROI ${rs.total_ou_roi>=0?'+':''}${rs.total_ou_roi}%)</span>`:''}
+            <span class="badge b-muted">独赢胜负 ${rs.ml_hits}/${rs.total} (${(rs.ml_acc*100).toFixed(1)}%)</span>
             ${rs.ml_profit!=null?`<span class="badge ${rs.ml_profit>=0?'b-green':'b-red'}">独赢均注100元 ${rs.ml_profit>=0?'+':''}${rs.ml_profit}元 (ROI ${rs.ml_roi>=0?'+':''}${rs.ml_roi}%)</span>`:''}
+            <span class="badge b-muted">前2胜分差 ${rs.band_top2_hits}/${rs.total} (${(rs.band_top2_acc*100).toFixed(1)}%)</span>
           </div>
         </div>
         ${prHtml}
@@ -854,23 +871,28 @@ NBA_HTML = r"""<!DOCTYPE html>
             ? (r.total_pick === 'OVER' ? `大分>${r.total_line}` : `小分<${r.total_line}`)
             : null;
           const predBits = [
-            `主推 ${predMl}`,
             predSp ? `让分 ${predSp}` : '',
             predOu ? `大小 ${predOu}` : '',
+            `独赢 ${predMl}`,
           ].filter(Boolean).join(' · ');
+          const pnlBits = [
+            r.spread_profit != null ? `让分 <strong style="color:${r.spread_profit>=0?'#4ade80':'#f87171'};">${r.spread_profit>=0?'+':''}${r.spread_profit}元</strong>` : '',
+            r.total_profit != null ? `大小 <strong style="color:${r.total_profit>=0?'#4ade80':'#f87171'};">${r.total_profit>=0?'+':''}${r.total_profit}元</strong>` : '',
+            r.ml_profit != null ? `独赢 <strong style="color:${r.ml_profit>=0?'#4ade80':'#f87171'};">${r.ml_profit>=0?'+':''}${r.ml_profit}元</strong>` : '',
+          ].filter(Boolean).join(' ｜ ');
           return `
           <div class="box">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
               <strong>${r.away_team_cn}(客) <span style="color:${r.ml_hit?'#4ade80':'#f87171'};">${r.actual_away_score} - ${r.actual_home_score}</span> ${r.home_team_cn}(主) <span style="font-size:11px;color:var(--muted);">(${(r.kickoff_bjt||'').slice(5)} · ${(r.confidence_score||0).toFixed(0)}分${r.is_locked?' · 🔒锁盘':''})</span></strong>
               <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                <span class="badge ${r.ml_hit?'b-green':'b-red'}">独赢${r.ml_hit?'✅':'❌'}</span>
                 ${r.spread_hit!=null?`<span class="badge ${r.spread_hit?'b-green':'b-red'}">让分${r.spread_hit?'✅':'❌'}</span>`:''}
                 ${r.total_hit!=null?`<span class="badge ${r.total_hit?'b-green':'b-red'}">大小${r.total_hit?'✅':'❌'}</span>`:''}
+                <span class="badge ${r.ml_hit?'b-green':'b-red'}">独赢${r.ml_hit?'✅':'❌'}</span>
                 <span class="badge ${r.band_top2_hit?'b-gold':'b-muted'}">胜分差${r.band_top2_hit?'🎯中':'❌偏'}</span>
               </div>
             </div>
             ${predSc ? `<div style="font-size:12px;color:#e2e8f0;margin-bottom:4px;">🎯 赛前预测：<strong>${r.away_team_cn} ${predSc} ${r.home_team_cn}</strong> <span style="color:#94a3b8;">（精确 ${Number(r.final_away_pts).toFixed(1)}:${Number(r.final_home_pts).toFixed(1)} · 总分 ${Number(r.final_total).toFixed(1)} ｜ ${predBits}）</span></div>` : ''}
-            <div style="font-size:12px;color:var(--muted);">${r.root_cause_analysis}${r.ml_profit!=null?` · 均注100元 <strong style="color:${r.ml_profit>=0?'#4ade80':'#f87171'};">${r.ml_profit>=0?'+':''}${r.ml_profit}元</strong>`:''}</div>
+            <div style="font-size:12px;color:var(--muted);">${r.root_cause_analysis}${pnlBits ? ` · 均注100元：${pnlBits}` : ''}</div>
           </div>`;
         }).join('')}
       `;

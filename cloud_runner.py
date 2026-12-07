@@ -118,6 +118,11 @@ def run_daily_brief(slot_tag: str, label: str, force: bool = False) -> Dict[str,
 
 
 def run_prematch_1h(force: bool = False) -> Dict[str, Any]:
+    """
+    v1.5 赛前终审锁单引擎（锁单窗口放宽至开球前 3.25 小时，力争锁单率 90%+）：
+    - 距开球 75~195 分钟：只要盘口已开出（让分或独赢）且官方伤病已核实，即提前锁单
+    - 距开球 2~75 分钟：临场兜底窗口，强制锁单，绝不留未锁盘比赛开打
+    """
     sync_res = sync_nba(days_back=1, days_ahead=2)
     now_utc = datetime.now(timezone.utc)
     rows = list_games_with_predictions(status="SCHEDULED", limit=80)
@@ -130,35 +135,74 @@ def run_prematch_1h(force: bool = False) -> Dict[str, Any]:
         try:
             kdt = datetime.fromisoformat(r["kickoff_utc"].replace("Z", "+00:00"))
             mins = (kdt - now_utc).total_seconds() / 60.0
-            if 1.0 <= mins <= 110.0:
-                due.append((kdt, r))
+            if not (2.0 <= mins <= 195.0):
+                continue
+            # 开球前 75~195 分钟：要求已有赛前盘口再提前锁单，防止无盘口早锁；75 分钟内强制锁单兜底
+            if mins > 75.0:
+                oh = get_odds_history(r["game_id"], before_utc=r.get("kickoff_utc"))
+                last_od = oh[-1] if oh else {}
+                has_line = bool(
+                    last_od.get("spread_home") is not None
+                    or last_od.get("home_ml") is not None
+                )
+                if not has_line:
+                    continue
+            due.append((kdt, mins, r))
         except Exception:
             continue
     if not due:
-        return {"ok": True, "count": 0, "sync": sync_res, "note": "当前无处于赛前1小时窗口的 NBA 比赛"}
+        return {"ok": True, "count": 0, "sync": sync_res, "note": "当前无处于赛前3小时锁单窗口的 NBA 比赛"}
 
     NBA_CACHE.ensure_loaded()
     bundle = []
     skipped_started = 0
-    for kdt, r in due:
+    skipped_unverified_inj = 0
+    for kdt, mins, r in due:
         # 落库前二次核查开球截止时间，严防串行抓接口耗时越过开球线形成赛后伪锁单！
         if datetime.now(timezone.utc) >= kdt:
             skipped_started += 1
             continue
-        pred = predict_nba_game(r, stage="FINAL", lock=True, fetch_live_summary=True)
+        # 若距开球 >75 分钟但伤病本次拉取失败，不提前锁死，等下一轮（<=75 分钟）临场再锁
+        pred = predict_nba_game(r, stage="FINAL", lock=(mins <= 75.0), fetch_live_summary=True)
+        if mins > 75.0:
+            try:
+                inj_st = str((json.loads(pred.get("injuries_json") or "{}")).get("fetch_status") or "")
+            except Exception:
+                inj_st = ""
+            if inj_st in ("OK_CLEAN", "OK_HAS_INJURIES"):
+                # 盘口 + 伤病双核实，立即升格为正式锁单
+                with get_conn() as conn:
+                    conn.execute("UPDATE predictions SET is_locked=1 WHERE id=?", (pred["id"],))
+                pred["is_locked"] = 1
+            else:
+                skipped_unverified_inj += 1
+                continue
         bundle.append({"game": r, "prediction": pred})
 
     if not bundle:
-        return {"ok": True, "count": 0, "skipped_started": skipped_started, "sync": sync_res}
+        return {
+            "ok": True,
+            "count": 0,
+            "skipped_started": skipped_started,
+            "skipped_unverified_inj": skipped_unverified_inj,
+            "sync": sync_res,
+        }
 
-    card = build_nba_daily_card(bundle, title_suffix=f"⚡ 赛前临场伤病终审（已锁盘·{len(bundle)}场）")
+    card = build_nba_daily_card(bundle, title_suffix=f"⚡ 赛前终审锁单（已锁盘·{len(bundle)}场）")
     res = send_feishu_card(card)
     if res.get("ok"):
         for it in bundle[:10]:
             mark_feishu_pushed(it["prediction"]["id"])
             if not force:
                 mark_auto_pushed(f"nba_pre1h_{it['game']['game_id']}", "PREMATCH_1H", it["game"]["home_team_cn"])
-    return {"ok": res.get("ok"), "count": len(bundle), "skipped_started": skipped_started, "feishu": res, "sync": sync_res}
+    return {
+        "ok": res.get("ok"),
+        "count": len(bundle),
+        "skipped_started": skipped_started,
+        "skipped_unverified_inj": skipped_unverified_inj,
+        "feishu": res,
+        "sync": sync_res,
+    }
 
 
 def run_daily_review(force: bool = False, push_feishu: bool = True) -> Dict[str, Any]:

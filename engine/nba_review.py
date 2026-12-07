@@ -113,20 +113,20 @@ def review_finished_nba_games(force_recheck: bool = False) -> List[Dict[str, Any
 
         if ml_hit:
             attr = "ACCURATE"
-            cause = f"【独赢命中】实果 {g['home_team_cn']} {hs}-{as_} {g['away_team_cn']}（实际分差 {act_m:+d} vs 预计 {pred['final_margin']:+.1f}）。"
+            cause = f"【独赢命中】实果 {g['away_team_cn']}(客) {as_}-{hs} {g['home_team_cn']}(主)（主净胜 {act_m:+d} vs 预计 {pred['final_margin']:+.1f}）。"
             sug = "保持当前模型参数，归档为正向样本。"
         else:
             if pred.get("traffic_light") == "RED":
                 attr = "RED_WARNED"
-                cause = f"【红灯已提前避坑】赛前已亮🔴红灯警告观望，实果 {hs}-{as_} 印证高危风险。"
+                cause = f"【红灯已提前避坑】赛前已亮🔴红灯警告观望，实果 {as_}-{hs}（客-主）印证高危风险。"
                 sug = "继续严守红灯跳过纪律。"
             elif abs(act_m) <= 4:
                 attr = "CLOSE_VARIANCE"
-                cause = f"【最后回合惜败】实果 {hs}-{as_}（分差仅 {abs(act_m)} 分），属 NBA 关键球高方差波动。"
+                cause = f"【最后回合惜败】实果 {as_}-{hs}（客-主，分差仅 {abs(act_m)} 分），属 NBA 关键球高方差波动。"
                 sug = "单场关键球波动属正常方差，切勿盲目改参。"
             else:
                 attr = "MODEL_MISS"
-                cause = f"【模型偏差】预计分差 {pred['final_margin']:+.1f} vs 实际 {act_m:+d}（误差 {m_err:.1f} 分），建议核查临场轮休或三分手感极端爆发。"
+                cause = f"【模型偏差】实果 {as_}-{hs}（客-主），预计主净胜 {pred['final_margin']:+.1f} vs 实际 {act_m:+d}（误差 {m_err:.1f} 分），建议核查临场轮休或三分手感极端爆发。"
                 sug = "记入复盘样本库，等待满 14 天公证期统一校准。"
 
         rec = {
@@ -216,9 +216,9 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
     greens = [r for r in reviews if r.get("traffic_light") == "GREEN"]
     audit_rows = [r for r in reviews if (r.get("kickoff_bjt") or "")[:10] >= AUDIT_START_DATE]
 
-    # 精选让分 / 精选大小分专项胜率（只统计模型真正推 Edge 达标的精选单！）
-    sp_picks = [r for r in reviews if r.get("spread_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("spread_edge") or 0) >= 2.8]
-    ou_picks = [r for r in reviews if r.get("total_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("total_edge") or 0) >= 4.0]
+    # 精选让分 / 精选大小分专项胜率（只统计模型真正推 Edge 达标的精选单，与 v1.5 锚定阈值对齐！）
+    sp_picks = [r for r in reviews if r.get("spread_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("spread_edge") or 0) >= 2.0]
+    ou_picks = [r for r in reviews if r.get("total_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("total_edge") or 0) >= 2.5]
 
     # 赛前锁死配串核对（优先按冻结的 pick_code + line 独立判胜/负/走水，绝不因后续改单错判或把走水记黑单）
     rev_by_gid = {r["game_id"]: r for r in reviews}
@@ -288,7 +288,7 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
                     {
                         "match": lg["match"],
                         "pick": lg["pick_label"],
-                        "score": f"{rv['actual_home_score']}-{rv['actual_away_score']}",
+                        "score": f"{rv['actual_away_score']}-{rv['actual_home_score']}",
                         "hit": status_leg == "WIN",
                         "push": status_leg == "PUSH",
                         "status": status_leg,

@@ -24,7 +24,7 @@ NBA_SITE_URL = "https://felix82430.github.io/nba-predictor/"
 AUDIT_START_DATE = "2026-12-04"
 
 # 模型版本号
-MODEL_VERSION = "nba-v1.0"
+MODEL_VERSION = "nba-v1.5"
 
 # 默认系统设置（敏感密钥仅存本地 data/settings.json 或云端 Secrets，严禁提交到公开仓库）
 DEFAULT_SETTINGS: Dict[str, Any] = {
@@ -40,6 +40,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "b2b_away_penalty": 2.3,    # 客场背靠背体能扣分
     "b2b_home_penalty": 1.3,    # 主场背靠背体能扣分
     "altitude_penalty": 1.1,    # 客队做客丹佛/盐湖城高原（尤其背靠背）额外扣分
+    # v1.5 市场盘口贝叶斯锚定与蚊子肉风控参数
+    "market_anchor_margin_weight": 0.55,  # 纯基本面净胜分向市场让分盘收缩权重（防逆盘硬顶7~8分）
+    "market_anchor_total_weight": 0.55,   # 纯基本面总分向市场大小分收缩权重
+    "market_anchor_delta_scale": 0.65,    # 有盘口时体能/伤病增量折算系数（防与市场已消化信息双倍叠加）
+    "ml_min_value_odds": 1.35,            # 独赢低于此赔率视为蚊子肉，禁止进单选稳胆与配串
     # 自动推送与守护开关
     "auto_push_enabled": True,
     "daily_push_times": ["07:30", "19:30"],

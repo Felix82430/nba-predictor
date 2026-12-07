@@ -59,7 +59,7 @@ def build_nba_daily_card(bundle: List[Dict[str, Any]], title_suffix: str = "每�
     for item in bundle:
         conf = compute_nba_confidence(item["prediction"])
         enriched.append({**item, "conf": conf})
-    enriched.sort(key=lambda x: x["conf"]["score"], reverse=True)
+    enriched.sort(key=lambda x: x["conf"].get("rank_score", x["conf"]["score"]), reverse=True)
 
     light_ic = {"GREEN": "🟢", "YELLOW": "🟡", "RED": "🔴"}
     top_bits = [
@@ -72,7 +72,7 @@ def build_nba_daily_card(bundle: List[Dict[str, Any]], title_suffix: str = "每�
             "text": {
                 "tag": "lark_md",
                 "content": (
-                    "🏆 **🏀 NBA 把握度由高到低（严格 2 选 1 单选 · 红灯高危已压至末尾）**\n"
+                    "🏆 **🏀 NBA 盘口精选优先（让分/大小分主推 · 剔除<1.35蚊子肉独赢 · 红灯压底）**\n"
                     + " · ".join(top_bits)
                 ),
             },
@@ -93,13 +93,17 @@ def build_nba_daily_card(bundle: List[Dict[str, Any]], title_suffix: str = "每�
         if p.get("spread_line") is not None and p.get("spread_pick"):
             sp_side = f"{g['home_team_cn']}{p['spread_line']:+.1f}" if p["spread_pick"] == "HOME_COVER" else f"{g['away_team_cn']}{-p['spread_line']:+.1f}"
             sp_badge = "💎精选" if c["is_spread_play"] else ""
-            sp_txt = f" ｜ 让分：**{sp_side}**({p['spread_prob']*100:.0f}%{sp_badge})"
+            sp_txt = f"让分：**{sp_side}**({p['spread_prob']*100:.0f}%{sp_badge})"
 
         ou_txt = ""
         if p.get("total_line") is not None and p.get("total_pick"):
             ou_side = f"大分(>{p['total_line']:.1f})" if p["total_pick"] == "OVER" else f"小分(<{p['total_line']:.1f})"
-            ou_badge = "💎精选" if c["is_total_play"] else ""
-            ou_txt = f" ｜ 大小：**{ou_side}**({p['total_prob']*100:.0f}%{ou_badge})"
+            ou_badge = "🔥精选" if c["is_total_play"] else ""
+            ou_txt = f"大小：**{ou_side}**({p['total_prob']*100:.0f}%{ou_badge})"
+
+        ml_warn = "⚠️低赔勿单买" if c.get("is_ml_low_odds") else f"{ml_prob*100:.1f}%"
+        ml_txt = f"独赢：**{ml_zh}**({ml_warn})"
+        pick_line = " ｜ ".join([x for x in (sp_txt, ou_txt, ml_txt) if x])
 
         bands = json.loads(p.get("margin_bands_json") or "[]")
         band_str = " / ".join(f"{b['label']}({b['prob']*100:.0f}%)" for b in bands[:2])
@@ -113,18 +117,27 @@ def build_nba_daily_card(bundle: List[Dict[str, Any]], title_suffix: str = "每�
             extra.append(f"🏥 伤病：{inj.get('summary')}")
         extra_md = ("\n• " + "\n• ".join(extra)) if extra else ""
 
-        fh_i = int(round(float(p["final_home_pts"])))
-        fa_i = int(round(float(p["final_away_pts"])))
+        fh_raw = float(p["final_home_pts"])
+        fa_raw = float(p["final_away_pts"])
+        fh_i = int(round(fh_raw))
+        fa_i = int(round(fa_raw))
         if fh_i == fa_i:
+            raw_sum = fh_raw + fa_raw
             if p["recommended_ml"] == "H":
-                fh_i += 1
+                if abs((fh_i + fa_i - 1) - raw_sum) <= abs((fh_i + fa_i + 1) - raw_sum):
+                    fa_i -= 1
+                else:
+                    fh_i += 1
             else:
-                fa_i += 1
+                if abs((fh_i + fa_i - 1) - raw_sum) <= abs((fh_i + fa_i + 1) - raw_sum):
+                    fh_i -= 1
+                else:
+                    fa_i += 1
         md = (
             f"**No.{idx} {ic} [{g.get('stage_tag','常规赛')}] {g['away_team_cn']}(客) @ {g['home_team_cn']}(主)**"
             f" · {g['kickoff_bjt'][5:]} · `{c['score']:.0f}分 {lock_tag}`\n"
             f"• 预计比分：**{g['away_team_cn']}(客) {fa_i} : {fh_i} {g['home_team_cn']}(主)**（主净胜 {p['final_margin']:+.1f} / 总分 {p['final_total']:.1f}）\n"
-            f"• 独赢主推：**{ml_zh}**（{ml_prob*100:.1f}%）{sp_txt}{ou_txt}\n"
+            f"• 盘口主推：{pick_line}\n"
             f"• 胜分差前2：{band_str}{extra_md}\n"
             f"• 体检：{p.get('traffic_note','')}"
         )
@@ -159,11 +172,23 @@ def build_nba_review_card(summary: Dict[str, Any], newly: List[Dict[str, Any]]) 
         if summary.get("total_ou_acc") is not None
         else ""
     )
-    ml_p_txt = (
-        f"\n**💰 独赢均注100元**：累计 **{summary['ml_profit']:+.1f}元（ROI {summary['ml_roi']:+.1f}%）**"
+    sp_p_txt = (
+        f"让分 **{summary['spread_profit']:+.1f}元(ROI {summary['spread_roi']:+.1f}%)**"
+        if summary.get("spread_profit") is not None
+        else ""
+    )
+    ou_p_txt = (
+        f"大小 **{summary['total_ou_profit']:+.1f}元(ROI {summary['total_ou_roi']:+.1f}%)**"
+        if summary.get("total_ou_profit") is not None
+        else ""
+    )
+    ml_p_part = (
+        f"独赢 **{summary['ml_profit']:+.1f}元(ROI {summary['ml_roi']:+.1f}%)**"
         if summary.get("ml_profit") is not None
         else ""
     )
+    pnl_parts = [x for x in (sp_p_txt, ou_p_txt, ml_p_part) if x]
+    ml_p_txt = f"\n**💰 均注100元**：{' ｜ '.join(pnl_parts)}" if pnl_parts else ""
     gr_txt = (
         f" ｜ 🟢绿灯命中：**{summary['green_hits']}/{summary['green_total']}（{summary['green_acc']*100:.1f}%）**"
         if summary.get("green_acc") is not None
