@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from config import AUDIT_START_DATE
+from config import AUDIT_END_DATE, AUDIT_START_DATE
 from database import (
     get_conn,
     get_latest_prediction,
@@ -168,7 +168,8 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
             "band_top2_hits": 0, "band_top2_acc": 0.0,
             "green_total": 0, "green_hits": 0, "green_acc": None,
             "avg_margin_err": None, "avg_total_err": None,
-            "audit_start_date": AUDIT_START_DATE, "audit_summary": None,
+            "audit_start_date": AUDIT_START_DATE, "audit_end_date": AUDIT_END_DATE,
+            "audit_summary": None, "beta_summary": None,
             "parlay_review": {"by_day": {}, "totals": []},
         }
 
@@ -215,6 +216,7 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
     overall = _agg(reviews)
     greens = [r for r in reviews if r.get("traffic_light") == "GREEN"]
     audit_rows = [r for r in reviews if (r.get("kickoff_bjt") or "")[:10] >= AUDIT_START_DATE]
+    beta_rows = [r for r in reviews if (r.get("kickoff_bjt") or "")[:10] < AUDIT_START_DATE]
 
     # 精选让分 / 精选大小分专项胜率（只统计模型真正推 Edge 达标的精选单，与 v1.5 锚定阈值对齐！）
     sp_picks = [r for r in reviews if r.get("spread_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("spread_edge") or 0) >= 2.0]
@@ -358,6 +360,8 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
         "avg_margin_err": round(sum(float(r.get("margin_abs_err") or 0) for r in reviews) / len(reviews), 1),
         "avg_total_err": round(sum(float(r.get("total_abs_err") or 0) for r in reviews) / len(reviews), 1),
         "audit_start_date": AUDIT_START_DATE,
+        "audit_end_date": AUDIT_END_DATE,
         "audit_summary": _agg(audit_rows) if audit_rows else None,
+        "beta_summary": _agg(beta_rows) if beta_rows else None,
         "parlay_review": {"by_day": pr_by_day, "totals": list(tot_map.values())},
     }

@@ -9,7 +9,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
-from config import AUDIT_START_DATE, DOCS_DIR, FOOTBALL_SITE_URL, NBA_SITE_URL
+from config import AUDIT_END_DATE, AUDIT_START_DATE, DOCS_DIR, FOOTBALL_SITE_URL, MODEL_VERSION, NBA_SITE_URL
 from database import (
     get_conn,
     get_latest_backtest,
@@ -359,7 +359,9 @@ def export_static_site() -> Dict[str, Any]:
     updated_bjt = datetime.now(BJT).strftime("%Y-%m-%d %H:%M")
     payload = {
         "updated_bjt": updated_bjt,
+        "model_version": MODEL_VERSION,
         "audit_start_date": AUDIT_START_DATE,
+        "audit_end_date": AUDIT_END_DATE,
         "links": {"football": FOOTBALL_SITE_URL, "nba": NBA_SITE_URL},
         "overview": {
             "upcoming_games": upcoming,
@@ -845,9 +847,18 @@ NBA_HTML = r"""<!DOCTYPE html>
             </div>`).join('')}
         </div>` : '';
 
+      const au = rs.audit_summary;
+      const btBeta = rs.beta_summary;
+      const auditBanner = `
+        <div class="box" style="border-color:rgba(34,197,94,.45);background:linear-gradient(135deg,rgba(34,197,94,.08),rgba(20,27,41,.95));padding:10px 12px;font-size:12px;">
+          <div><strong style="color:#4ade80;">🔒 公开实盘公证期（${rs.audit_start_date || DATA.audit_start_date} ~ ${rs.audit_end_date || DATA.audit_end_date || '2026-12-21'} · ${DATA.model_version || 'nba-v1.5'} 参数封冻 14 天）：</strong>${au ? `已公证 <strong>${au.total}</strong> 场（锁盘 ${au.locked_count}/${au.total}）· 让分 ${au.spread_total?`${au.spread_hits}/${au.spread_total}(${(au.spread_acc*100).toFixed(1)}%)`:'-'} ${au.spread_profit!=null?`<strong style="color:${au.spread_profit>=0?'#4ade80':'#f87171'};">${au.spread_profit>=0?'+':''}${au.spread_profit}元</strong>`:''} · 大小 ${au.total_ou_count?`${au.total_ou_hits}/${au.total_ou_count}(${(au.total_ou_acc*100).toFixed(1)}%)`:'-'} · 独赢 ${au.ml_hits}/${au.total}(${(au.ml_acc*100).toFixed(1)}%)` : '<span style="color:#fde047;">将于明日 2026-12-08 08:00 首战正式启跑计数，期间严禁改动任何模型参数！</span>'}</div>
+          ${btBeta ? `<div style="margin-top:4px;color:var(--muted);">🧪 内测调优期（12-04 ~ 12-07 历史明牌保留）：共 ${btBeta.total} 场 · 让分 ${btBeta.spread_total?`${btBeta.spread_hits}/${btBeta.spread_total}(${(btBeta.spread_acc*100).toFixed(1)}%)`:'-'}${btBeta.spread_profit!=null?` ${btBeta.spread_profit>=0?'+':''}${btBeta.spread_profit}元`:''} · 大小 ${btBeta.total_ou_count?`${btBeta.total_ou_hits}/${btBeta.total_ou_count}(${(btBeta.total_ou_acc*100).toFixed(1)}%)`:'-'}${btBeta.total_ou_profit!=null?` ${btBeta.total_ou_profit>=0?'+':''}${btBeta.total_ou_profit}元`:''} · 独赢 ${btBeta.ml_hits}/${btBeta.total}(${(btBeta.ml_acc*100).toFixed(1)}%)</div>` : ''}
+        </div>`;
+
       wrap.innerHTML = `
+        ${auditBanner}
         <div class="box">
-          <h4>🏆 NBA 四维实盘战绩汇总（共 ${rs.total} 场 · 已锁盘 ${rs.locked_count||0}/${rs.total} 场 · 公证期自 ${rs.audit_start_date} 起）</h4>
+          <h4>🏆 NBA 全历史四维实盘战绩汇总（共 ${rs.total} 场 · 已锁盘 ${rs.locked_count||0}/${rs.total} 场）</h4>
           <div class="pill-row">
             <span class="badge b-gold">💎 让分(ATS) ${rs.spread_total?`${rs.spread_hits}/${rs.spread_total} (${(rs.spread_acc*100).toFixed(1)}%)`:'-'}</span>
             ${rs.spread_profit!=null?`<span class="badge ${rs.spread_profit>=0?'b-green':'b-red'}">让分均注100元 ${rs.spread_profit>=0?'+':''}${rs.spread_profit}元 (ROI ${rs.spread_roi>=0?'+':''}${rs.spread_roi}%)</span>`:''}

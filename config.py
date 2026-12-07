@@ -20,8 +20,9 @@ MANUAL_INTEL_PATH = DATA_DIR / "manual_intel.json"
 FOOTBALL_SITE_URL = "https://felix82430.github.io/football-predictor/"
 NBA_SITE_URL = "https://felix82430.github.io/nba-predictor/"
 
-# 公开实盘公证起始日（首轮上线经历史回测校准封板后即刻开始公证记录）
-AUDIT_START_DATE = "2026-12-04"
+# 公开实盘公证期（v1.5 盘口锚定 + 让分/大小分主推定型，2026-12-08 ~ 2026-12-21 参数封冻 14 天；12-04~12-07 归档为内测调优期明牌保留）
+AUDIT_START_DATE = "2026-12-08"
+AUDIT_END_DATE = "2026-12-21"
 
 # 模型版本号
 MODEL_VERSION = "nba-v1.5"
