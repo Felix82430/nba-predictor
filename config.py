@@ -17,6 +17,7 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 MANUAL_INTEL_PATH = DATA_DIR / "manual_intel.json"
 
 # 兄弟站互联地址（顶部一键切换 ⚽ 足球 ⇄ 🏀 NBA）
+CBA_SITE_URL = "https://felix82430.github.io/cba-predictor/"
 FOOTBALL_SITE_URL = "https://felix82430.github.io/football-predictor/"
 NBA_SITE_URL = "https://felix82430.github.io/nba-predictor/"
 

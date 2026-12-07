@@ -9,7 +9,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
-from config import AUDIT_END_DATE, AUDIT_START_DATE, DOCS_DIR, FOOTBALL_SITE_URL, MODEL_VERSION, NBA_SITE_URL
+from config import AUDIT_END_DATE, AUDIT_START_DATE, CBA_SITE_URL, DOCS_DIR, FOOTBALL_SITE_URL, MODEL_VERSION, NBA_SITE_URL
 from database import (
     get_conn,
     get_latest_backtest,
@@ -362,7 +362,7 @@ def export_static_site() -> Dict[str, Any]:
         "model_version": MODEL_VERSION,
         "audit_start_date": AUDIT_START_DATE,
         "audit_end_date": AUDIT_END_DATE,
-        "links": {"football": FOOTBALL_SITE_URL, "nba": NBA_SITE_URL},
+        "links": {"football": FOOTBALL_SITE_URL, "nba": NBA_SITE_URL, "cba": CBA_SITE_URL},
         "overview": {
             "upcoming_games": upcoming,
             "locked_predictions": locked,
@@ -374,7 +374,10 @@ def export_static_site() -> Dict[str, Any]:
     }
 
     (DOCS_DIR / "data.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    (DOCS_DIR / "index.html").write_text(NBA_HTML.replace("__FOOTBALL_URL__", FOOTBALL_SITE_URL), encoding="utf-8")
+    (DOCS_DIR / "index.html").write_text(
+        NBA_HTML.replace("__FOOTBALL_URL__", FOOTBALL_SITE_URL).replace("__CBA_URL__", CBA_SITE_URL),
+        encoding="utf-8",
+    )
     (DOCS_DIR / ".nojekyll").write_text("", encoding="utf-8")
     return {"ok": True, "updated_bjt": updated_bjt, "games_exported": len(games_out), "reviews_exported": len(reviews)}
 
@@ -461,6 +464,7 @@ NBA_HTML = r"""<!DOCTYPE html>
       <div class="switch-bar">
         <a class="switch-btn" href="__FOOTBALL_URL__">⚽ 足球量化</a>
         <span class="switch-btn active">🏀 NBA 量化</span>
+        <a class="switch-btn" href="__CBA_URL__">🐉 CBA 量化</a>
       </div>
       <h1>NBA 篮球量化情报官</h1>
     </div>
