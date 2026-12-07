@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from data_sources.nba_players_cn import is_known_star, player_to_cn, status_to_cn
+from data_sources.nba_players_cn import is_known_star, normalize_player_name, player_to_cn, status_to_cn
 from data_sources.nba_teams import flight_distance_km, is_high_altitude_home, to_cn_team
 
 
@@ -283,19 +283,58 @@ def evaluate_nba_injuries(
     home_abbr: str,
     away_abbr: str,
     summary_data: Dict[str, Any],
+    fetched: bool = True,
 ) -> Dict[str, Any]:
     """
-    结合 ESPN 官方伤病名单与球队领袖(leaders)自动计算伤停扣分与核心出战成疑预警。
+    结合 ESPN 官方伤病名单（单场 summary + 全联盟 /injuries 合并）与球队领袖(leaders)自动计算伤停扣分。
+    显式维护 fetch_status: NOT_FETCHED / FAILED / OK_CLEAN / OK_HAS_INJURIES，绝不把抓取失败当成全员健康。
     返回 injury_delta（正值利好主队、负值利好客队），单队严格封顶 6.5 分。
     """
+    if not fetched:
+        empty_side = {
+            "penalty": 0.0, "out_count": 0, "q_count": 0,
+            "star_out": [], "star_fresh_out": [], "star_long_out": [],
+            "star_questionable": [], "players": [],
+        }
+        return {
+            "injury_delta": 0.0,
+            "home": dict(empty_side),
+            "away": dict(empty_side),
+            "has_star_questionable": False,
+            "fetch_status": "NOT_FETCHED",
+            "fetched_at": None,
+            "source": "未采集",
+            "summary": "⚠️ 官方伤病报告暂未采集（非全员健康，请临场刷新）",
+        }
+
+    fetch_ok = bool(summary_data.get("injury_fetch_ok"))
+    fetched_at = summary_data.get("injury_fetched_at")
+    source = summary_data.get("injury_source") or ("ESPN官方伤病" if fetch_ok else "拉取失败")
+    if not fetch_ok:
+        empty_side = {
+            "penalty": 0.0, "out_count": 0, "q_count": 0,
+            "star_out": [], "star_fresh_out": [], "star_long_out": [],
+            "star_questionable": [], "players": [],
+        }
+        return {
+            "injury_delta": 0.0,
+            "home": dict(empty_side),
+            "away": dict(empty_side),
+            "has_star_questionable": False,
+            "fetch_status": "FAILED",
+            "fetched_at": fetched_at,
+            "source": source,
+            "summary": "⚠️ 官方伤病接口拉取失败（非全员健康，请勿轻信无伤）",
+        }
+
     inj_map = summary_data.get("injuries") or {}
     ldr_map = summary_data.get("leaders") or {}
 
     def _score_team(abbr: str) -> Dict[str, Any]:
         plist = inj_map.get(abbr) or []
         ldr = ldr_map.get(abbr) or {}
-        stars = set(ldr.get("stars") or [])
-        top_scorer = ldr.get("top_scorer") or ""
+        stars_norm = {normalize_player_name(x) for x in (ldr.get("stars") or []) if x}
+        top_scorer_norm = normalize_player_name(ldr.get("top_scorer") or "")
         top_ppg = float(ldr.get("top_ppg") or 0.0)
 
         pen = 0.0
@@ -308,6 +347,7 @@ def evaluate_nba_injuries(
 
         for p in plist:
             name = (p.get("name") or "").strip()
+            name_norm = normalize_player_name(name)
             cn_name = (p.get("name_cn") or player_to_cn(name)).strip()
             jersey = str(p.get("jersey") or "").strip()
             tag = f"#{jersey}{cn_name}" if jersey else cn_name
@@ -317,17 +357,16 @@ def evaluate_nba_injuries(
             days_inj = int(p.get("days_injured") or 0)
             det_cn = str(p.get("detail_cn") or "")
             det_suffix = f"·{det_cn}" if det_cn else ""
-            # 核心修复：按 DARKO/EPM 行业铁律消除「长期伤号双重扣分」
             # 突发新伤(<=4天)按 100% 扣分；近期缺阵(5~10天)扣 45%；长期伤号(>=11天已融入第1层战绩)衰减至 10%
             f_mult = 1.0 if fresh == "FRESH" else (0.45 if fresh == "RECENT" else 0.10)
 
-            is_top = bool(top_scorer and name == top_scorer)
-            is_star = (name in stars) or bool(p.get("is_star")) or is_known_star(name)
+            is_top = bool(top_scorer_norm and name_norm == top_scorer_norm)
+            is_star = (name_norm in stars_norm) or bool(p.get("is_star")) or is_known_star(name)
             p["name_cn"] = cn_name
             p["status_cn"] = st_zh
             p["is_star"] = is_star
 
-            if any(k in st for k in ("out", "suspension", "suspended")):
+            if any(k in st for k in ("out", "inactive", "suspension", "suspended")):
                 out_cnt += 1
                 if is_top:
                     base_val = 4.0 if top_ppg >= 24.0 else 3.2
@@ -376,6 +415,8 @@ def evaluate_nba_injuries(
     a_inj = _score_team(away_abbr)
     delta = round(max(-6.5, min(6.5, a_inj["penalty"] - h_inj["penalty"])), 2)
     has_star_q = bool(h_inj["star_questionable"] or a_inj["star_questionable"])
+    has_any_player = bool(h_inj["players"] or a_inj["players"])
+    fetch_status = "OK_HAS_INJURIES" if has_any_player else "OK_CLEAN"
 
     notes = []
     if h_inj["star_fresh_out"]:
@@ -391,12 +432,22 @@ def evaluate_nba_injuries(
     if a_inj["star_long_out"]:
         notes.append(f"客队长期伤号(已融入战绩)：{'、'.join(a_inj['star_long_out'])}")
 
+    if notes:
+        summary_txt = " | ".join(notes)
+    elif has_any_player:
+        summary_txt = f"主队伤停{h_inj['out_count']}人(观察{h_inj['q_count']}人) / 客队伤停{a_inj['out_count']}人(观察{a_inj['q_count']}人)（暂无当家核心突发缺阵）"
+    else:
+        summary_txt = "已核实官方报告：主队伤停0人 / 客队伤停0人（全员健康）"
+
     return {
         "injury_delta": delta,
         "home": h_inj,
         "away": a_inj,
         "has_star_questionable": has_star_q,
-        "summary": " | ".join(notes) if notes else f"主队伤停{h_inj['out_count']}人 / 客队伤停{a_inj['out_count']}人（暂无当家核心突发缺阵）",
+        "fetch_status": fetch_status,
+        "fetched_at": fetched_at,
+        "source": source,
+        "summary": summary_txt,
     }
 
 

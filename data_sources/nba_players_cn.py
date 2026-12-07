@@ -6,10 +6,12 @@ NBA 现役球员权威中文名对照表、核心球星白名单与英文姓名�
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Dict
 
 # 伤病状态中文翻译
 STATUS_CN: Dict[str, str] = {
+    "inactive": "缺阵(未激活)",
     "out": "缺阵",
     "suspension": "禁赛",
     "suspended": "禁赛",
@@ -18,6 +20,7 @@ STATUS_CN: Dict[str, str] = {
     "day-to-day": "每日观察",
     "probable": "大概率出战",
     "active": "出战",
+    "available": "出战",
 }
 
 # 球场位置中文翻译
@@ -359,6 +362,15 @@ NBA_STAR_PLAYERS = {
     "pascal siakam", "brandon ingram", "julius randle", "rudy gobert", "tyler herro",
     "zach lavine", "demar derozan", "bradley beal", "kristaps porzingis", "norman powell",
     "cooper flagg", "dejounte murray", "desmond bane", "anfernee simons",
+    "og anunoby", "mikal bridges", "josh hart", "derrick white", "jrue holiday",
+    "deandre ayton", "rj barrett", "coby white", "jalen green", "amen thompson",
+    "fred vanvleet", "aaron gordon", "michael porter jr.", "austin reaves",
+    "ivica zubac", "jalen johnson", "josh giddey", "nikola vucevic",
+    "draymond green", "cj mccollum", "trey murphy iii", "herbert jones",
+    "jerami grant", "shaedon sharpe", "deni avdija", "brandon miller",
+    "miles bridges", "immanuel quickley", "cam thomas", "myles turner",
+    "bennedict mathurin", "andrew nembhard", "jabari smith jr.", "keegan murray",
+    "malik monk", "devin vassell", "stephon castle", "jaden mcdaniels", "naz reid",
 }
 
 # 常见 NBA 英文名/姓氏音译兜底词库（遇到冷门双向合同新人也能拼出自然中文名）
@@ -418,26 +430,39 @@ _TOKEN_CN: Dict[str, str] = {
 }
 
 
-def player_to_cn(en_name: str) -> str:
-    """将 NBA 球员英文名转为权威中文译名（核心 350+ 精准映射 + 姓氏词库兜底）"""
+def normalize_player_name(en_name: str) -> str:
+    """剥离拉丁重音符号并归一化空格/点号，确保 Jokić / Dončić / Porziņģis 精准命中白名单与领袖匹配"""
     if not en_name:
         return ""
-    clean = re.sub(r"\s+", " ", en_name.strip())
-    low = clean.lower()
-    if low in PLAYER_CN_MAP:
-        return PLAYER_CN_MAP[low]
-    # 去点号再匹配一次（如 Jaren Jackson Jr vs Jr.）
+    nfkd = unicodedata.normalize("NFKD", str(en_name).strip())
+    ascii_only = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", ascii_only).strip().lower()
+
+
+_NORM_PLAYER_CN_MAP: Dict[str, str] = {normalize_player_name(k): v for k, v in PLAYER_CN_MAP.items()}
+_NORM_PLAYER_CN_NODOT: Dict[str, str] = {k.replace(".", ""): v for k, v in _NORM_PLAYER_CN_MAP.items()}
+_NORM_STAR_SET = {normalize_player_name(x) for x in NBA_STAR_PLAYERS}
+_NORM_STAR_NODOT = {x.replace(".", "") for x in _NORM_STAR_SET}
+
+
+def player_to_cn(en_name: str) -> str:
+    """将 NBA 球员英文名转为权威中文译名（核心 350+ 精准映射 + 去重音归一化 + 姓氏词库兜底）"""
+    if not en_name:
+        return ""
+    clean = re.sub(r"\s+", " ", str(en_name).strip())
+    low = normalize_player_name(clean)
+    if low in _NORM_PLAYER_CN_MAP:
+        return _NORM_PLAYER_CN_MAP[low]
     low_nodot = low.replace(".", "")
-    for k, v in PLAYER_CN_MAP.items():
-        if k.replace(".", "") == low_nodot:
-            return v
+    if low_nodot in _NORM_PLAYER_CN_NODOT:
+        return _NORM_PLAYER_CN_NODOT[low_nodot]
     # 词根拼接兜底
     parts = clean.split(" ")
     cn_parts = []
     prefix_jr = False
     matched_any = False
     for pt in parts:
-        pl = pt.lower()
+        pl = normalize_player_name(pt)
         if pl in ("jr.", "jr"):
             prefix_jr = True
             continue
@@ -455,16 +480,31 @@ def player_to_cn(en_name: str) -> str:
 def is_known_star(en_name: str) -> bool:
     if not en_name:
         return False
-    low = re.sub(r"\s+", " ", en_name.strip()).lower()
-    return low in NBA_STAR_PLAYERS or low.replace(".", "") in {x.replace(".", "") for x in NBA_STAR_PLAYERS}
+    low = normalize_player_name(en_name)
+    return low in _NORM_STAR_SET or low.replace(".", "") in _NORM_STAR_NODOT
 
 
 def status_to_cn(status: str) -> str:
     if not status:
         return "待定"
     s = status.strip().lower()
-    for k, v in STATUS_CN.items():
-        if k in s:
+    if s in STATUS_CN:
+        return STATUS_CN[s]
+    # 严格按优先级与词边界匹配，彻底避免 "inactive" 误命中 "active" 被反译成「出战」
+    ordered_rules = (
+        ("inactive", "缺阵(未激活)"),
+        ("suspension", "禁赛"),
+        ("suspended", "禁赛"),
+        ("doubtful", "大概率缺阵"),
+        ("questionable", "出战成疑"),
+        ("day-to-day", "每日观察"),
+        ("probable", "大概率出战"),
+        ("out", "缺阵"),
+        ("available", "出战"),
+        ("active", "出战"),
+    )
+    for k, v in ordered_rules:
+        if re.search(rf"(?<![a-z]){re.escape(k)}(?![a-z])", s):
             return v
     return status
 

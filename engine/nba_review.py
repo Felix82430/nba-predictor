@@ -14,7 +14,14 @@ import json
 from typing import Any, Dict, List, Optional
 
 from config import AUDIT_START_DATE
-from database import get_conn, get_latest_prediction, list_parlay_snapshots, now_iso, save_review
+from database import (
+    get_conn,
+    get_latest_prediction,
+    get_prematch_odds_snapshot,
+    list_parlay_snapshots,
+    now_iso,
+    save_review,
+)
 from engine.nba_model import margin_to_band_code
 
 
@@ -57,19 +64,20 @@ def review_finished_nba_games(force_recheck: bool = False) -> List[Dict[str, Any
         m_err = round(abs(float(pred["final_margin"]) - act_m), 1)
         t_err = round(abs(float(pred["final_total"]) - act_t), 1)
 
-        # 读取赛前最新赔率结算真实盈亏（单场均注 100 元）
-        with get_conn() as conn:
-            od = conn.execute(
-                "SELECT home_ml, away_ml, spread_home_odds, spread_away_odds, over_odds, under_odds FROM odds_snapshots WHERE game_id=? ORDER BY id DESC LIMIT 1",
-                (gid,),
-            ).fetchone()
-        od_d = dict(od) if od else {}
+        # 严格读取开球前（captured_at < kickoff_utc）且与预测盘口线一致的赔率快照，杜绝滚球价与错线水位污染
+        od_d = get_prematch_odds_snapshot(
+            gid,
+            g["kickoff_utc"],
+            pred_created_at=pred.get("created_at"),
+            target_spread=pred.get("spread_line"),
+            target_total=pred.get("total_line"),
+        )
         ml_odds = od_d.get("home_ml") if pred["recommended_ml"] == "H" else od_d.get("away_ml")
         ml_profit = None
         if ml_odds and float(ml_odds) > 1.0:
             ml_profit = round((float(ml_odds) - 1.0) * 100.0, 1) if ml_hit else -100.0
 
-        # 让分盘结算（1=赢盘, 0=输盘, None=无盘口或走水）
+        # 让分盘结算（1=赢盘, 0=输盘, None=无盘口或走水；缺真实水位时绝不硬填 1.909 造假盈亏）
         spread_hit = None
         spread_profit = None
         if pred.get("spread_line") is not None and pred.get("spread_pick"):
@@ -80,10 +88,11 @@ def review_finished_nba_games(force_recheck: bool = False) -> List[Dict[str, Any
                     (not home_covered) and pred["spread_pick"] == "AWAY_COVER"
                 )
                 spread_hit = 1 if win_sp else 0
-                sp_od = float(od_d.get("spread_home_odds" if pred["spread_pick"] == "HOME_COVER" else "spread_away_odds") or 1.909)
-                spread_profit = round((sp_od - 1.0) * 100.0, 1) if win_sp else -100.0
+                sp_od_raw = od_d.get("spread_home_odds" if pred["spread_pick"] == "HOME_COVER" else "spread_away_odds")
+                if sp_od_raw and float(sp_od_raw) > 1.01:
+                    spread_profit = round((float(sp_od_raw) - 1.0) * 100.0, 1) if win_sp else -100.0
 
-        # 大小分盘结算
+        # 大小分盘结算（缺真实水位时不造假盈亏）
         total_hit = None
         total_profit = None
         if pred.get("total_line") is not None and pred.get("total_pick"):
@@ -92,8 +101,9 @@ def review_finished_nba_games(force_recheck: bool = False) -> List[Dict[str, Any
                 is_over = diff_ou > 0
                 win_ou = (is_over and pred["total_pick"] == "OVER") or ((not is_over) and pred["total_pick"] == "UNDER")
                 total_hit = 1 if win_ou else 0
-                ou_od = float(od_d.get("over_odds" if pred["total_pick"] == "OVER" else "under_odds") or 1.909)
-                total_profit = round((ou_od - 1.0) * 100.0, 1) if win_ou else -100.0
+                ou_od_raw = od_d.get("over_odds" if pred["total_pick"] == "OVER" else "under_odds")
+                if ou_od_raw and float(ou_od_raw) > 1.01:
+                    total_profit = round((float(ou_od_raw) - 1.0) * 100.0, 1) if win_ou else -100.0
 
         # 前 2 胜分差区间核对
         bands = json.loads(pred.get("margin_bands_json") or "[]")
@@ -171,15 +181,19 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
 
         sp_sub = [r for r in sub if r.get("spread_hit") is not None]
         sp_h = sum(1 for r in sp_sub if r["spread_hit"] == 1)
-        sp_p = round(sum(r["spread_profit"] for r in sp_sub if r.get("spread_profit") is not None), 1) if sp_sub else None
+        sp_p_list = [r["spread_profit"] for r in sp_sub if r.get("spread_profit") is not None]
+        sp_p = round(sum(sp_p_list), 1) if sp_p_list else None
 
         ou_sub = [r for r in sub if r.get("total_hit") is not None]
         ou_h = sum(1 for r in ou_sub if r["total_hit"] == 1)
-        ou_p = round(sum(r["total_profit"] for r in ou_sub if r.get("total_profit") is not None), 1) if ou_sub else None
+        ou_p_list = [r["total_profit"] for r in ou_sub if r.get("total_profit") is not None]
+        ou_p = round(sum(ou_p_list), 1) if ou_p_list else None
 
         bd_h = sum(1 for r in sub if r.get("band_top2_hit"))
+        locked_cnt = sum(1 for r in sub if r.get("is_locked"))
         return {
             "total": n,
+            "locked_count": locked_cnt,
             "ml_hits": ml_h,
             "ml_acc": round(ml_h / n, 4),
             "ml_profit": ml_p,
@@ -188,12 +202,12 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
             "spread_hits": sp_h,
             "spread_acc": round(sp_h / len(sp_sub), 4) if sp_sub else None,
             "spread_profit": sp_p,
-            "spread_roi": round(sp_p / (len(sp_sub) * 100.0) * 100.0, 1) if (sp_sub and sp_p is not None) else None,
+            "spread_roi": round(sp_p / (len(sp_p_list) * 100.0) * 100.0, 1) if (sp_p_list and sp_p is not None) else None,
             "total_ou_count": len(ou_sub),
             "total_ou_hits": ou_h,
             "total_ou_acc": round(ou_h / len(ou_sub), 4) if ou_sub else None,
             "total_ou_profit": ou_p,
-            "total_ou_roi": round(ou_p / (len(ou_sub) * 100.0) * 100.0, 1) if (ou_sub and ou_p is not None) else None,
+            "total_ou_roi": round(ou_p / (len(ou_p_list) * 100.0) * 100.0, 1) if (ou_p_list and ou_p is not None) else None,
             "band_top2_hits": bd_h,
             "band_top2_acc": round(bd_h / n, 4),
         }
@@ -206,7 +220,7 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
     sp_picks = [r for r in reviews if r.get("spread_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("spread_edge") or 0) >= 2.8]
     ou_picks = [r for r in reviews if r.get("total_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("total_edge") or 0) >= 4.0]
 
-    # 赛前锁死配串核对
+    # 赛前锁死配串核对（优先按冻结的 pick_code + line 独立判胜/负/走水，绝不因后续改单错判或把走水记黑单）
     rev_by_gid = {r["game_id"]: r for r in reviews}
     snaps = list_parlay_snapshots()
     pr_by_day: Dict[str, List[Dict[str, Any]]] = {}
@@ -216,33 +230,85 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
         for sp in plist:
             legs_out = []
             all_done = True
+            eff_comb = 1.0
+            has_all_leg_odds = True
             for lg in sp.get("legs") or []:
                 rv = rev_by_gid.get(lg["game_id"])
                 if not rv:
                     all_done = False
                     break
                 kind = sp.get("parlay_kind")
+                pick_code = lg.get("pick_code")
+                line_val = lg.get("line")
+                leg_odd = lg.get("pick_odds")
+                act_m = int(rv["actual_margin"])
+                act_t = int(rv["actual_total"])
+                status_leg = "LOSS"  # WIN / LOSS / PUSH
+
                 if kind == "spread":
-                    hit = rv.get("spread_hit") == 1
+                    if pick_code and line_val is not None:
+                        diff_sp = act_m + float(line_val)
+                        if abs(diff_sp) <= 1e-6:
+                            status_leg = "PUSH"
+                        else:
+                            home_cov = diff_sp > 0
+                            win_sp = (home_cov and pick_code == "HOME_COVER") or ((not home_cov) and pick_code == "AWAY_COVER")
+                            status_leg = "WIN" if win_sp else "LOSS"
+                    else:
+                        sh = rv.get("spread_hit")
+                        status_leg = "PUSH" if sh is None else ("WIN" if sh == 1 else "LOSS")
                 elif kind == "total":
-                    hit = rv.get("total_hit") == 1
+                    if pick_code and line_val is not None:
+                        diff_ou = act_t - float(line_val)
+                        if abs(diff_ou) <= 1e-6:
+                            status_leg = "PUSH"
+                        else:
+                            is_ov = diff_ou > 0
+                            win_ou = (is_ov and pick_code == "OVER") or ((not is_ov) and pick_code == "UNDER")
+                            status_leg = "WIN" if win_ou else "LOSS"
+                    else:
+                        th = rv.get("total_hit")
+                        status_leg = "PUSH" if th is None else ("WIN" if th == 1 else "LOSS")
                 else:
-                    hit = bool(rv.get("ml_hit"))
+                    if pick_code in ("H", "A"):
+                        act_out = "H" if act_m > 0 else "A"
+                        status_leg = "WIN" if act_out == pick_code else "LOSS"
+                    else:
+                        status_leg = "WIN" if bool(rv.get("ml_hit")) else "LOSS"
+
+                if status_leg == "WIN":
+                    if leg_odd and float(leg_odd) > 1.0:
+                        eff_comb *= float(leg_odd)
+                    else:
+                        has_all_leg_odds = False
+                elif status_leg == "PUSH":
+                    eff_comb *= 1.0  # 走水腿按赔率 1.0 退本
+
                 legs_out.append(
                     {
                         "match": lg["match"],
                         "pick": lg["pick_label"],
                         "score": f"{rv['actual_home_score']}-{rv['actual_away_score']}",
-                        "hit": hit,
+                        "hit": status_leg == "WIN",
+                        "push": status_leg == "PUSH",
+                        "status": status_leg,
                         "conf": lg.get("conf", 0),
                     }
                 )
             if not all_done or not legs_out:
                 continue
-            hit_legs = sum(1 for x in legs_out if x["hit"])
-            all_hit = hit_legs == len(legs_out)
-            comb = sp.get("combined_odds")
-            profit = (round((float(comb) - 1.0) * 100.0, 1) if all_hit else -100.0) if comb else None
+            loss_legs = sum(1 for x in legs_out if x["status"] == "LOSS")
+            push_legs = sum(1 for x in legs_out if x["status"] == "PUSH")
+            hit_legs = sum(1 for x in legs_out if x["status"] == "WIN")
+            is_all_push = push_legs == len(legs_out)
+            all_hit = (loss_legs == 0) and (hit_legs > 0)
+            comb = round(eff_comb, 2) if (push_legs > 0 and has_all_leg_odds) else sp.get("combined_odds")
+            if is_all_push:
+                profit = 0.0
+            elif comb:
+                profit = round((float(comb) - 1.0) * 100.0, 1) if all_hit else -100.0
+            else:
+                profit = None
             icon = "🛡️" if "稳健" in sp["parlay_name"] else ("💎" if "稳带搏" in sp["parlay_name"] else "🎯")
             day_out.append(
                 {
@@ -250,21 +316,24 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
                     "icon": icon,
                     "locked": True,
                     "hit": all_hit,
+                    "push": is_all_push,
                     "hit_legs": hit_legs,
+                    "push_legs": push_legs,
                     "total_legs": len(legs_out),
-                    "miss_legs": len(legs_out) - hit_legs,
+                    "miss_legs": loss_legs,
                     "combined_odds": comb,
                     "profit": profit,
                     "legs": legs_out,
                 }
             )
             st = tot_map.setdefault(sp["parlay_name"], {"name": sp["parlay_name"], "days": 0, "hits": 0, "misses": 0, "profit": 0.0, "invest": 0.0, "return": 0.0})
-            st["days"] += 1
-            if all_hit:
-                st["hits"] += 1
-            else:
-                st["misses"] += 1
-            if profit is not None:
+            if not is_all_push:
+                st["days"] += 1
+                if all_hit:
+                    st["hits"] += 1
+                else:
+                    st["misses"] += 1
+            if profit is not None and not is_all_push:
                 st["invest"] += 100.0
                 st["return"] += (100.0 + profit)
                 st["profit"] = round(st["profit"] + profit, 1)

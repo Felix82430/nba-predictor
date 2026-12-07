@@ -12,9 +12,14 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from config import MODEL_VERSION, load_manual_intel, load_settings
-from data_sources.espn_nba import fetch_nba_game_summary, fetch_nba_season_history, fetch_nba_standings
+from data_sources.espn_nba import (
+    fetch_nba_game_summary,
+    fetch_nba_league_injuries,
+    fetch_nba_season_history,
+    fetch_nba_standings,
+)
 from data_sources.nba_teams import to_cn_team
-from database import get_odds_history, now_iso, save_prediction
+from database import get_conn, get_odds_history, now_iso, save_prediction
 from engine.nba_model import (
     NBARidgeModel,
     compute_nba_elo,
@@ -93,17 +98,18 @@ def analyze_nba_odds_trend(odds_history: List[Dict[str, Any]]) -> Dict[str, Any]
 
     return {
         "has_odds": True,
+        "latest_captured_at": last.get("captured_at"),
         "home_ml": last.get("home_ml"),
         "away_ml": last.get("away_ml"),
         "market_prob_home": last.get("home_implied"),
         "market_prob_away": last.get("away_implied"),
         "spread_home": last.get("spread_home"),
-        "spread_home_odds": last.get("spread_home_odds") or 1.909,
-        "spread_away_odds": last.get("spread_away_odds") or 1.909,
+        "spread_home_odds": last.get("spread_home_odds"),
+        "spread_away_odds": last.get("spread_away_odds"),
         "spread_shift": sp_shift,
         "total_line": last.get("over_under_line"),
-        "over_odds": last.get("over_odds") or 1.909,
-        "under_odds": last.get("under_odds") or 1.909,
+        "over_odds": last.get("over_odds"),
+        "under_odds": last.get("under_odds"),
         "total_shift": tot_shift,
         "abnormal_move": abnormal,
         "note": note,
@@ -116,11 +122,16 @@ def compute_nba_traffic_light(
     odds_info: Dict[str, Any],
     inj_info: Dict[str, Any],
 ) -> tuple[str, str]:
-    """NBA 三色红绿灯体检：重点拦截「核心出战成疑」「盘口突跳」「与机构方向打架」三大深坑"""
+    """NBA 三色红绿灯体检：拦截「伤病未知」「同向大分歧」「缺让分」「核心成疑」「盘口突跳」「方向打架」"""
     has_star_q = bool(inj_info.get("has_star_questionable"))
+    inj_status = str(inj_info.get("fetch_status") or "OK_CLEAN")
+    inj_missing = inj_status in ("NOT_FETCHED", "FAILED")
+
     if not odds_info.get("has_odds") or odds_info.get("market_prob_home") is None:
         if has_star_q:
             return "YELLOW", "⚠️ 暂无完整盘口且有当家核心出战成疑，务必等赛前官宣首发。"
+        if inj_missing:
+            return "YELLOW", "⚠️ 暂无完整公开赔率且伤病报告未核实，仅供初判参考。"
         return "YELLOW", "暂无完整公开赔率对照，仅依据实力与体能模型推演。"
 
     mh = float(odds_info["market_prob_home"])
@@ -129,30 +140,37 @@ def compute_nba_traffic_light(
     mkt_fav = "H" if mh >= 0.5 else "A"
     opposite = (model_fav != mkt_fav) and (abs(prob_home - 0.5) >= 0.05) and (abs(mh - 0.5) >= 0.05)
 
-    mkt_margin = -float(odds_info["spread_home"]) if odds_info.get("spread_home") is not None else None
-    margin_gap = abs(final_margin - mkt_margin) if mkt_margin is not None else 0.0
+    has_spread = odds_info.get("spread_home") is not None
+    mkt_margin = -float(odds_info["spread_home"]) if has_spread else None
+    margin_gap = abs(final_margin - mkt_margin) if mkt_margin is not None else None
 
     if opposite and diff_pct >= 12.0:
         return "RED", f"⚠️ 看法严重打架！模型与机构主推胜负正好相反（概率差 {diff_pct:.1f}%），严防隐性伤停或放水，建议跳过。"
     if odds_info.get("abnormal_move") and (diff_pct >= 8.0 or has_star_q):
         return "RED", f"⚠️ 临场盘口剧烈异动（让分变 {odds_info['spread_shift']:+.1f} 分）且存在不确定伤停，风险极高，建议观望。"
+    if inj_missing:
+        return "YELLOW", "🟡 官方伤病报告尚未核实（未采集或接口波动），暂停给绿灯稳胆，等待下次同步刷新。"
     if has_star_q and abs(final_margin) <= 6.5:
         return "YELLOW", "🟡 核心球星临场出战成疑（Questionable），胜负易被一人改变，建议等赛前 30 分钟最终名单！"
     if opposite:
         return "YELLOW", f"🟡 模型与机构在焦灼局存在轻度分歧（概率差 {diff_pct:.1f}%），属五五开硬仗，轻仓或看让分/大小分。"
-    if margin_gap >= 5.5:
+    if diff_pct >= 15.0:
+        return "YELLOW", f"🟡 方向一致但模型与机构胜率相差过大（差 {diff_pct:.1f}%），可能存在未消化轮休或盘口陷阱，降档黄灯防误当稳胆。"
+    if not has_spread:
+        return "YELLOW", f"🟡 已有独赢赔率但尚未开出完整让分盘（胜率差 {diff_pct:.1f}%），待盘口齐备后再确认稳胆。"
+    if margin_gap is not None and margin_gap >= 5.5:
         return "YELLOW", f"🟡 胜负方向一致，但模型分差与机构让分盘相差 {margin_gap:.1f} 分，警惕盘口诱导或大热倒灶。"
     has_fresh_star = bool((inj_info.get("home") or {}).get("star_fresh_out") or (inj_info.get("away") or {}).get("star_fresh_out"))
-    inj_tail = "（核心突发伤停已计入模型扣分）" if has_fresh_star else "无核心突发伤病暗雷"
+    inj_tail = "（核心突发伤停已计入模型扣分）" if has_fresh_star else "已核实无核心突发伤病暗雷"
     return "GREEN", f"🟢 模型与全球机构高度共识（胜率仅差 {diff_pct:.1f}%，让分盘差 {margin_gap:.1f} 分），{inj_tail}。"
 
 
 def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
     """
     NBA 挤干水分把握度评分（0~100 分，严格沿用足球 v2.5 铁律）：
-    - 严禁把 55/45 焦灼局虚标成稳胆
-    - 市场隐含胜率硬天花板闸门：<60% 封顶 66 分，<70% 封顶 74 分
-    - 同步给出「独赢稳胆」「让分精选」「大小分精选」三张明牌标签
+    - 严禁把 55/45 焦灼局、伤病未核实场次、或缺让分盘场次虚标成稳胆
+    - 市场隐含胜率硬天花板闸门：<60% 封顶 65 分，<70% 封顶 74 分
+    - 伤病未采集/拉取失败：封顶 68 分，严禁进 75+ 真稳胆池
     """
     ph = float(pred["prob_home"])
     pa = float(pred["prob_away"])
@@ -170,8 +188,34 @@ def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
     # 3. 红绿灯分（-18 ~ +22分）
     light = pred.get("traffic_light") or "YELLOW"
     s_light = 22.0 if light == "GREEN" else (8.0 if light == "YELLOW" else -18.0)
-    # 4. 伤病与数据完整度（0~8分）
-    s_data = 8.0 if mkt_p is not None else 3.0
+    # 4. 四维数据完整度（独赢 3 分 + 让分 2 分 + 大小分 1 分 + 伤病已核实 2 分 = 0~8 分）
+    inj_obj = pred.get("injuries")
+    if isinstance(inj_obj, str):
+        try:
+            inj_obj = json.loads(inj_obj)
+        except Exception:
+            inj_obj = {}
+    elif not isinstance(inj_obj, dict):
+        raw_ij = pred.get("injuries_json")
+        if raw_ij:
+            try:
+                inj_obj = json.loads(raw_ij) if isinstance(raw_ij, str) else raw_ij
+            except Exception:
+                inj_obj = {}
+        else:
+            inj_obj = {}
+    inj_status = str((inj_obj or {}).get("fetch_status") or "")
+    inj_missing = inj_status in ("NOT_FETCHED", "FAILED")
+
+    s_data = 0.0
+    if mkt_p is not None:
+        s_data += 3.0
+    if pred.get("spread_line") is not None:
+        s_data += 2.0
+    if pred.get("total_line") is not None:
+        s_data += 1.0
+    if not inj_missing:
+        s_data += 2.0
 
     raw = s_prob + s_margin + s_light + s_data
 
@@ -181,6 +225,8 @@ def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
             raw = min(raw, 65.0)
         elif mkt_p < 0.70:
             raw = min(raw, 74.0)
+    if inj_missing:
+        raw = min(raw, 68.0)
     if light == "RED":
         raw = min(raw, 35.0)
 
@@ -218,6 +264,51 @@ def compute_nba_confidence(pred: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _merge_recent_db_finished(base_df: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """将数据库 games 表近期已完场赛果合并进历史表，防止缓存滞后导致背靠背漏判"""
+    rows_out: Dict[str, Dict[str, Any]] = {}
+    if base_df is not None and not base_df.empty:
+        for _, r in base_df.iterrows():
+            gid = str(r.get("GameId") or f"{r.get('Date')}_{r.get('HomeAbbr')}_{r.get('AwayAbbr')}")
+            rows_out[gid] = {
+                "GameId": gid,
+                "Date": str(r.get("Date"))[:10],
+                "KickoffUTC": str(r.get("KickoffUTC") or f"{str(r.get('Date'))[:10]}T01:00:00Z"),
+                "HomeAbbr": str(r.get("HomeAbbr")),
+                "AwayAbbr": str(r.get("AwayAbbr")),
+                "HomeScore": int(r.get("HomeScore", 0)),
+                "AwayScore": int(r.get("AwayScore", 0)),
+            }
+    try:
+        with get_conn() as conn:
+            db_rows = conn.execute(
+                """
+                SELECT game_id, kickoff_utc, home_abbr, away_abbr, home_score, away_score
+                FROM games
+                WHERE status = 'FINISHED' AND home_score IS NOT NULL AND away_score IS NOT NULL
+                  AND home_abbr NOT IN ('TBD', 'UNK') AND away_abbr NOT IN ('TBD', 'UNK')
+                ORDER BY kickoff_utc DESC LIMIT 120
+                """
+            ).fetchall()
+        for r in db_rows:
+            rows_out[r["game_id"]] = {
+                "GameId": r["game_id"],
+                "Date": str(r["kickoff_utc"])[:10],
+                "KickoffUTC": str(r["kickoff_utc"]),
+                "HomeAbbr": str(r["home_abbr"]),
+                "AwayAbbr": str(r["away_abbr"]),
+                "HomeScore": int(r["home_score"]),
+                "AwayScore": int(r["away_score"]),
+            }
+    except Exception:
+        pass
+    if not rows_out:
+        return pd.DataFrame(columns=["GameId", "Date", "KickoffUTC", "HomeAbbr", "AwayAbbr", "HomeScore", "AwayScore"])
+    df = pd.DataFrame(list(rows_out.values()))
+    df["Date"] = pd.to_datetime(df["Date"])
+    return df.sort_values("KickoffUTC").reset_index(drop=True)
+
+
 def predict_nba_game(
     game: Dict[str, Any],
     ai_intel_items: Optional[List[Dict[str, Any]]] = None,
@@ -249,15 +340,38 @@ def predict_nba_game(
     base_h_pts = round(0.5 * (base_total + base_margin), 2)
     base_a_pts = round(0.5 * (base_total - base_margin), 2)
 
-    # 2. 第 2 层：背靠背/魔鬼赛程体能 + 官方实时伤病 + 人工 AI 情报
+    # 2. 第 2 层：背靠背/魔鬼赛程体能（拼入数据库最新完场） + 双源官方实时伤病 + 人工 AI 情报
+    fatigue_df = _merge_recent_db_finished(NBA_CACHE.history_df)
     fatigue = compute_nba_fatigue(
-        h_ab, a_ab, game["kickoff_utc"], NBA_CACHE.history_df if NBA_CACHE.history_df is not None else pd.DataFrame(),
+        h_ab, a_ab, game["kickoff_utc"], fatigue_df,
         b2b_away_pen=float(settings.get("b2b_away_penalty", 2.3)),
         b2b_home_pen=float(settings.get("b2b_home_penalty", 1.3)),
         altitude_pen=float(settings.get("altitude_penalty", 1.1)),
     )
-    summary_data = fetch_nba_game_summary(game.get("espn_event_id") or "") if fetch_live_summary else {}
-    injuries = evaluate_nba_injuries(h_ab, a_ab, summary_data)
+    if fetch_live_summary:
+        summary_data = fetch_nba_game_summary(
+            game.get("espn_event_id") or "",
+            home_abbr=h_ab,
+            away_abbr=a_ab,
+            include_league_fallback=True,
+        )
+    else:
+        # 即使远期场次跳过单场 summary，也复用 1 次请求的全联盟 /injuries 缓存拿到真实伤病，绝不写死 0 人！
+        lg_inj = fetch_nba_league_injuries()
+        summary_data = {
+            "injuries": {
+                h_ab: list((lg_inj.get("by_team") or {}).get(h_ab) or []),
+                a_ab: list((lg_inj.get("by_team") or {}).get(a_ab) or []),
+            },
+            "injury_fetch_ok": bool(lg_inj.get("ok")),
+            "injury_source": "ESPN全联盟伤病库" if lg_inj.get("ok") else "拉取失败",
+            "injury_fetched_at": lg_inj.get("fetched_at"),
+            "leaders": {},
+            "last5": {},
+            "box_stats": {},
+            "espn_bpi": {},
+        }
+    injuries = evaluate_nba_injuries(h_ab, a_ab, summary_data, fetched=True)
 
     manual_items = ai_intel_items if ai_intel_items is not None else load_manual_intel(gid)
     manual_delta = round(max(-6.0, min(6.0, sum(float(x.get("margin_delta") or 0.0) for x in manual_items))), 2)
@@ -276,8 +390,8 @@ def predict_nba_game(
     final_h_pts = round(0.5 * (final_total + final_margin), 1)
     final_a_pts = round(0.5 * (final_total - final_margin), 1)
 
-    # 3. 第 3 层：三盘赔率分析 + 市场正态映射 + 红绿灯与同向正 EV
-    odds_hist = get_odds_history(gid)
+    # 3. 第 3 层：仅读取赛前赔率快照（杜绝开球后滚球污染） + 市场正态映射 + 红绿灯与同向正 EV
+    odds_hist = get_odds_history(gid, before_utc=game.get("kickoff_utc"))
     odds_info = analyze_nba_odds_trend(odds_hist)
 
     proj = project_nba_markets(
@@ -302,14 +416,14 @@ def predict_nba_game(
             ev_items.append({"market": "独赢", "label": f"{'主胜' if rec_ml=='H' else '客胜'} @{rec_ml_odds:.2f}", "ev_pct": ev_ml})
     if proj["spread_pick"] and proj["spread_prob"]:
         sp_odds = odds_info.get("spread_home_odds") if proj["spread_pick"] == "HOME_COVER" else odds_info.get("spread_away_odds")
-        if sp_odds:
+        if sp_odds and float(sp_odds) > 1.05:
             ev_sp = round((proj["spread_prob"] * float(sp_odds) - 1.0) * 100.0, 1)
             if ev_sp >= 3.5 and (proj["spread_edge"] or 0.0) >= 2.5:
                 sp_zh = f"{to_cn_team(h_ab)}{proj['spread_line']:+.1f}" if proj["spread_pick"] == "HOME_COVER" else f"{to_cn_team(a_ab)}{-proj['spread_line']:+.1f}"
                 ev_items.append({"market": "让分", "label": f"{sp_zh} @{float(sp_odds):.2f}", "ev_pct": ev_sp})
     if proj["total_pick"] and proj["total_prob"]:
         ou_odds = odds_info.get("over_odds") if proj["total_pick"] == "OVER" else odds_info.get("under_odds")
-        if ou_odds:
+        if ou_odds and float(ou_odds) > 1.05:
             ev_ou = round((proj["total_prob"] * float(ou_odds) - 1.0) * 100.0, 1)
             if ev_ou >= 3.5 and (proj["total_edge"] or 0.0) >= 3.5:
                 ou_zh = f"大分(>{proj['total_line']})" if proj["total_pick"] == "OVER" else f"小分(<{proj['total_line']})"
@@ -325,10 +439,13 @@ def predict_nba_game(
         "market_prob_home": odds_info.get("market_prob_home"),
         "market_prob_away": odds_info.get("market_prob_away"),
         "traffic_light": light,
+        "spread_line": proj["spread_line"],
         "spread_pick": proj["spread_pick"],
         "spread_edge": proj["spread_edge"],
+        "total_line": proj["total_line"],
         "total_pick": proj["total_pick"],
         "total_edge": proj["total_edge"],
+        "injuries": injuries,
     }
     conf = compute_nba_confidence(temp_pred)
 
@@ -388,6 +505,10 @@ def predict_nba_game(
                 "home": injuries["home"],
                 "away": injuries["away"],
                 "summary": injuries["summary"],
+                "fetch_status": injuries.get("fetch_status"),
+                "fetched_at": injuries.get("fetched_at"),
+                "source": injuries.get("source"),
+                "odds_captured_at": odds_info.get("latest_captured_at"),
                 "last5": summary_data.get("last5") or {},
                 "espn_bpi": summary_data.get("espn_bpi") or {},
                 "standings_home": NBA_CACHE.standings.get(h_ab) or {},

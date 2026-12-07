@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from config import DB_PATH, ensure_dirs
 from data_sources.espn_nba import power_devig_2way
+from data_sources.nba_teams import NBA_TEAMS
 
 
 def now_iso() -> str:
@@ -209,6 +210,16 @@ def upsert_game(g: Dict[str, Any]) -> None:
             )
             ON CONFLICT(game_id) DO UPDATE SET
                 stage_tag = excluded.stage_tag,
+                home_abbr = excluded.home_abbr,
+                away_abbr = excluded.away_abbr,
+                home_team_en = excluded.home_team_en,
+                away_team_en = excluded.away_team_en,
+                home_team_cn = excluded.home_team_cn,
+                away_team_cn = excluded.away_team_cn,
+                home_conf = excluded.home_conf,
+                away_conf = excluded.away_conf,
+                kickoff_utc = excluded.kickoff_utc,
+                kickoff_bjt = excluded.kickoff_bjt,
                 home_record = COALESCE(NULLIF(excluded.home_record, ''), games.home_record),
                 away_record = COALESCE(NULLIF(excluded.away_record, ''), games.away_record),
                 status = excluded.status,
@@ -242,14 +253,22 @@ def insert_odds_snapshot(
 
     with get_conn() as conn:
         last = conn.execute(
-            "SELECT home_ml, away_ml, spread_home, over_under_line FROM odds_snapshots WHERE game_id=? ORDER BY id DESC LIMIT 1",
+            """
+            SELECT home_ml, away_ml, spread_home, spread_home_odds, spread_away_odds,
+                   over_under_line, over_odds, under_odds
+            FROM odds_snapshots WHERE game_id=? ORDER BY id DESC LIMIT 1
+            """,
             (game_id,),
         ).fetchone()
         if last and (
             last["home_ml"] == home_ml
             and last["away_ml"] == away_ml
             and last["spread_home"] == spread_home
+            and last["spread_home_odds"] == spread_home_odds
+            and last["spread_away_odds"] == spread_away_odds
             and last["over_under_line"] == over_under_line
+            and last["over_odds"] == over_odds
+            and last["under_odds"] == under_odds
         ):
             return None
         cur = conn.execute(
@@ -267,13 +286,88 @@ def insert_odds_snapshot(
         return cur.lastrowid
 
 
-def get_odds_history(game_id: str) -> List[Dict[str, Any]]:
+def get_odds_history(game_id: str, before_utc: Optional[str] = None) -> List[Dict[str, Any]]:
     with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM odds_snapshots WHERE game_id = ? ORDER BY id ASC",
-            (game_id,),
-        ).fetchall()
+        if before_utc:
+            rows = conn.execute(
+                "SELECT * FROM odds_snapshots WHERE game_id = ? AND captured_at <= ? ORDER BY id ASC",
+                (game_id, before_utc),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM odds_snapshots WHERE game_id = ? ORDER BY id ASC",
+                (game_id,),
+            ).fetchall()
         return [dict(r) for r in rows]
+
+
+def get_prematch_odds_snapshot(
+    game_id: str,
+    kickoff_utc: str,
+    pred_created_at: Optional[str] = None,
+    target_spread: Optional[float] = None,
+    target_total: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    严格获取赛前（captured_at < kickoff_utc）赔率快照用于公证复盘：
+    - 严禁混入开球后滚球赔率
+    - 优先匹配预测生成时刻及之前（或与预测盘口线一致）的赛前快照
+    """
+    with get_conn() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM odds_snapshots WHERE game_id = ? AND captured_at < ? ORDER BY id DESC",
+                (game_id, kickoff_utc),
+            ).fetchall()
+        ]
+    if not rows:
+        return {}
+    # 若有预测时间，先优先在 pred_created_at 之前（允许 +120 秒时钟宽容）里找最近一条
+    base = rows[0]
+    if pred_created_at:
+        before_pred = [r for r in rows if str(r.get("captured_at") or "") <= str(pred_created_at)]
+        if before_pred:
+            base = before_pred[0]
+    out = dict(base)
+    # 针对让分/大小分水位，优先对齐与预测盘口线完全一致的赛前快照，避免用 +5.5 的水位去结 +4.5 的单
+    if target_spread is not None:
+        for r in rows:
+            if r.get("spread_home") is not None and abs(float(r["spread_home"]) - float(target_spread)) < 1e-6:
+                if r.get("spread_home_odds") is not None:
+                    out["spread_home_odds"] = r["spread_home_odds"]
+                if r.get("spread_away_odds") is not None:
+                    out["spread_away_odds"] = r["spread_away_odds"]
+                break
+    if target_total is not None:
+        for r in rows:
+            if r.get("over_under_line") is not None and abs(float(r["over_under_line"]) - float(target_total)) < 1e-6:
+                if r.get("over_odds") is not None:
+                    out["over_odds"] = r["over_odds"]
+                if r.get("under_odds") is not None:
+                    out["under_odds"] = r["under_odds"]
+                break
+    return out
+
+
+def purge_invalid_games() -> int:
+    """清除历史残留的 TBD/UNK 非正式 NBA 幽灵赛事及其关联预测/盘口/复盘记录"""
+    valid_list = sorted(NBA_TEAMS.keys())
+    ph = ",".join("?" for _ in valid_list)
+    with get_conn() as conn:
+        bad_rows = conn.execute(
+            f"SELECT game_id FROM games WHERE home_abbr NOT IN ({ph}) OR away_abbr NOT IN ({ph}) OR home_abbr = away_abbr",
+            valid_list + valid_list,
+        ).fetchall()
+        bad_ids = [r[0] for r in bad_rows]
+        if not bad_ids:
+            return 0
+        bph = ",".join("?" for _ in bad_ids)
+        conn.execute(f"DELETE FROM post_match_reviews WHERE game_id IN ({bph})", bad_ids)
+        conn.execute(f"DELETE FROM predictions WHERE game_id IN ({bph})", bad_ids)
+        conn.execute(f"DELETE FROM odds_snapshots WHERE game_id IN ({bph})", bad_ids)
+        conn.execute(f"DELETE FROM games WHERE game_id IN ({bph})", bad_ids)
+        return len(bad_ids)
 
 
 def save_prediction(pred: Dict[str, Any]) -> int:
@@ -344,11 +438,14 @@ def list_games_with_predictions(
         LEFT JOIN (
             SELECT p1.*
             FROM predictions p1
-            INNER JOIN (
-                SELECT game_id, MAX(id) AS max_id FROM predictions GROUP BY game_id
-            ) p2 ON p1.game_id = p2.game_id AND p1.id = p2.max_id
+            WHERE p1.id = (
+                SELECT p2.id FROM predictions p2
+                WHERE p2.game_id = p1.game_id
+                ORDER BY p2.is_locked DESC, p2.id DESC
+                LIMIT 1
+            )
         ) p ON g.game_id = p.game_id
-        WHERE 1=1
+        WHERE g.home_abbr != 'TBD' AND g.away_abbr != 'TBD' AND g.home_abbr != 'UNK' AND g.away_abbr != 'UNK' AND g.home_abbr != g.away_abbr
     """
     params: List[Any] = []
     if conf in ("EAST", "WEST"):
@@ -396,6 +493,7 @@ def save_review(review: Dict[str, Any]) -> None:
                 :confidence_score, :attribution_type, :root_cause_analysis, :tuning_suggestion
             )
             ON CONFLICT(game_id) DO UPDATE SET
+                prediction_id = excluded.prediction_id,
                 reviewed_at = excluded.reviewed_at,
                 actual_home_score = excluded.actual_home_score,
                 actual_away_score = excluded.actual_away_score,

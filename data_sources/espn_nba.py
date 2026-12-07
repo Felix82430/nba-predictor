@@ -16,8 +16,15 @@ import pandas as pd
 from scipy.optimize import brentq
 
 from config import CACHE_DIR, ensure_dirs
-from data_sources.nba_players_cn import is_known_star, player_to_cn, pos_to_cn, status_to_cn, translate_injury_detail
-from data_sources.nba_teams import get_team_info, normalize_abbr
+from data_sources.nba_players_cn import (
+    is_known_star,
+    normalize_player_name,
+    player_to_cn,
+    pos_to_cn,
+    status_to_cn,
+    translate_injury_detail,
+)
+from data_sources.nba_teams import NBA_TEAMS, get_team_info, is_valid_nba_abbr, normalize_abbr
 
 ESPN_NBA_BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
 ESPN_NBA_STANDINGS = "https://site.api.espn.com/apis/v2/sports/basketball/nba/standings"
@@ -100,13 +107,16 @@ def _parse_nba_odds(comp: Dict[str, Any]) -> Dict[str, Any]:
         a_ml = american_to_decimal((od.get("awayTeamOdds") or {}).get("moneyLine"))
 
     # 让分盘（主队视角：负数表示主队让分，如 -10.5；正数表示主队受让，如 +3.5）
+    # 严禁缺价时硬填假 1.909 伪造 EV 或复盘盈亏
     ps = od.get("pointSpread") or {}
     spread_home = parse_line_float(((ps.get("home") or {}).get("close") or {}).get("line"))
     if spread_home is None:
         spread_home = parse_line_float(od.get("spread"))
     open_spread_home = parse_line_float(((ps.get("home") or {}).get("open") or {}).get("line"))
-    spread_home_odds = american_to_decimal(((ps.get("home") or {}).get("close") or {}).get("odds")) or 1.909
-    spread_away_odds = american_to_decimal(((ps.get("away") or {}).get("close") or {}).get("odds")) or 1.909
+    spread_home_odds = american_to_decimal(((ps.get("home") or {}).get("close") or {}).get("odds"))
+    spread_away_odds = american_to_decimal(((ps.get("away") or {}).get("close") or {}).get("odds"))
+    open_spread_home_odds = american_to_decimal(((ps.get("home") or {}).get("open") or {}).get("odds"))
+    open_spread_away_odds = american_to_decimal(((ps.get("away") or {}).get("open") or {}).get("odds"))
 
     # 大小分盘
     tot = od.get("total") or {}
@@ -114,8 +124,10 @@ def _parse_nba_odds(comp: Dict[str, Any]) -> Dict[str, Any]:
     if ou_line is None:
         ou_line = parse_line_float(od.get("overUnder"))
     open_ou_line = parse_line_float(((tot.get("over") or {}).get("open") or {}).get("line"))
-    over_odds = american_to_decimal(((tot.get("over") or {}).get("close") or {}).get("odds")) or 1.909
-    under_odds = american_to_decimal(((tot.get("under") or {}).get("close") or {}).get("odds")) or 1.909
+    over_odds = american_to_decimal(((tot.get("over") or {}).get("close") or {}).get("odds"))
+    under_odds = american_to_decimal(((tot.get("under") or {}).get("close") or {}).get("odds"))
+    open_over_odds = american_to_decimal(((tot.get("over") or {}).get("open") or {}).get("odds"))
+    open_under_odds = american_to_decimal(((tot.get("under") or {}).get("open") or {}).get("odds"))
 
     return {
         "source": provider,
@@ -127,10 +139,14 @@ def _parse_nba_odds(comp: Dict[str, Any]) -> Dict[str, Any]:
         "open_spread_home": open_spread_home,
         "spread_home_odds": spread_home_odds,
         "spread_away_odds": spread_away_odds,
+        "open_spread_home_odds": open_spread_home_odds,
+        "open_spread_away_odds": open_spread_away_odds,
         "over_under_line": ou_line,
         "open_over_under_line": open_ou_line,
         "over_odds": over_odds,
         "under_odds": under_odds,
+        "open_over_odds": open_over_odds,
+        "open_under_odds": open_under_odds,
         "details": od.get("details") or "",
     }
 
@@ -150,8 +166,12 @@ def _parse_event_row(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     a_raw = (a.get("team") or {}).get("abbreviation") or (a.get("team") or {}).get("displayName") or ""
     h_info = get_team_info(h_raw)
     a_info = get_team_info(a_raw)
-    # 过滤非 NBA 正赛（如季前国际队/全明星队）
-    if h_info["abbr"] == "UNK" or a_info["abbr"] == "UNK":
+    # 严格拦截非 30 支正式 NBA 球队、TBD 待定对阵及同队占位
+    if (
+        not is_valid_nba_abbr(h_info["abbr"])
+        or not is_valid_nba_abbr(a_info["abbr"])
+        or h_info["abbr"] == a_info["abbr"]
+    ):
         return None
 
     st_type = (comp.get("status") or {}).get("type") or {}
@@ -242,7 +262,10 @@ def fetch_nba_scoreboard(days_back: int = 2, days_ahead: int = 4) -> List[Dict[s
                 r = cli.get(f"{ESPN_NBA_BASE}/scoreboard?dates={ds}")
                 if r.status_code == 200:
                     for ev in r.json().get("events") or []:
-                        row = _parse_event_row(ev)
+                        try:
+                            row = _parse_event_row(ev)
+                        except Exception:
+                            continue
                         if row and row["game_id"] not in seen:
                             seen.add(row["game_id"])
                             games.append(row)
@@ -254,72 +277,172 @@ def fetch_nba_scoreboard(days_back: int = 2, days_ahead: int = 4) -> List[Dict[s
     return games
 
 
-def fetch_nba_game_summary(event_id: str) -> Dict[str, Any]:
-    """
-    拉取单场深度数据：
-    - 官方实时伤病报告（Out / Suspension / Doubtful / Questionable / Day-To-Day）
-    - 两队赛季核心领袖（得分王 / 助攻王 / 篮板王），用于自动判定缺阵球员是否为当家球星
-    - 近 5 场战绩与近期赢盘率（ATS）
-    - 完场后的四要素技术统计（投篮/三分/罚球/前场板/失误）
-    """
-    if not event_id:
-        return {}
-    try:
-        with httpx.Client(timeout=10.0, follow_redirects=True, headers=HEADERS) as cli:
-            r = cli.get(f"{ESPN_NBA_BASE}/summary?event={event_id}")
-            if r.status_code != 200:
-                return {}
-            j = r.json()
-    except Exception:
-        return {}
+_LEAGUE_INJURY_MEM_CACHE: Dict[str, Any] = {"fetched_at": None, "ts": 0.0, "ok": False, "by_team": {}}
 
-    # 1. 官方伤病报告
+
+def _parse_injury_entry(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    ath = p.get("athlete") or {}
+    det = p.get("details") or {}
+    en_name = (ath.get("displayName") or "").strip()
+    if not en_name:
+        return None
+    jersey = str(ath.get("jersey") or "").strip()
+    pos = str((ath.get("position") or {}).get("abbreviation") or "").strip()
+    st_raw = str(p.get("status") or "").strip()
+    inj_date_raw = str(p.get("date") or "").strip()
+    days_injured = 0
+    if inj_date_raw:
+        try:
+            idt = datetime.fromisoformat(inj_date_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+            days_injured = max(0, int((datetime.now(timezone.utc) - idt).total_seconds() // 86400))
+        except Exception:
+            days_injured = 0
+    if days_injured >= 11:
+        freshness = "LONG_TERM"
+    elif days_injured >= 5:
+        freshness = "RECENT"
+    else:
+        freshness = "FRESH"
+    detail_cn = translate_injury_detail(det, str(p.get("shortComment") or ""))
+    return {
+        "athlete_id": str(ath.get("id") or ""),
+        "name": en_name,
+        "name_cn": player_to_cn(en_name),
+        "jersey": jersey,
+        "position": pos,
+        "position_cn": pos_to_cn(pos),
+        "status": st_raw,
+        "status_cn": status_to_cn(st_raw),
+        "is_star": is_known_star(en_name),
+        "injury_date": inj_date_raw[:10],
+        "days_injured": days_injured,
+        "freshness": freshness,
+        "detail": str(det.get("detail") or p.get("shortComment") or ""),
+        "detail_cn": detail_cn,
+        "return_date": str(det.get("returnDate") or ""),
+    }
+
+
+def fetch_nba_league_injuries(max_age_sec: int = 900, force_refresh: bool = False) -> Dict[str, Any]:
+    """
+    一次性抓取 ESPN NBA 全联盟 30 队官方实时伤病总表（单次请求，带 15 分钟内存缓存）。
+    作为单场 summary 接口的权威兜底/双源合并来源，彻底杜绝“远期场次 summary 空白导致全员健康假象”。
+    """
+    now_ts = datetime.now(timezone.utc).timestamp()
+    if (
+        not force_refresh
+        and _LEAGUE_INJURY_MEM_CACHE["ok"]
+        and (now_ts - float(_LEAGUE_INJURY_MEM_CACHE["ts"] or 0.0)) < max_age_sec
+    ):
+        return {
+            "ok": True,
+            "fetched_at": _LEAGUE_INJURY_MEM_CACHE["fetched_at"],
+            "by_team": _LEAGUE_INJURY_MEM_CACHE["by_team"],
+        }
+
+    by_team: Dict[str, List[Dict[str, Any]]] = {}
+    fetched_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers=HEADERS) as cli:
+            r = cli.get(f"{ESPN_NBA_BASE}/injuries")
+            if r.status_code != 200:
+                return {"ok": False, "fetched_at": fetched_iso, "by_team": {}, "error": f"HTTP {r.status_code}"}
+            j = r.json()
+        for grp in j.get("injuries") or []:
+            ab = normalize_abbr(
+                grp.get("abbreviation")
+                or grp.get("displayName")
+                or (grp.get("team") or {}).get("abbreviation")
+                or (grp.get("team") or {}).get("displayName")
+                or ""
+            )
+            if not is_valid_nba_abbr(ab):
+                continue
+            plist: List[Dict[str, Any]] = []
+            for p in grp.get("injuries") or []:
+                item = _parse_injury_entry(p)
+                if item:
+                    plist.append(item)
+            by_team[ab] = plist
+        _LEAGUE_INJURY_MEM_CACHE.update({"fetched_at": fetched_iso, "ts": now_ts, "ok": True, "by_team": by_team})
+        return {"ok": True, "fetched_at": fetched_iso, "by_team": by_team}
+    except Exception as e:
+        return {"ok": False, "fetched_at": fetched_iso, "by_team": {}, "error": str(e)}
+
+
+def fetch_nba_game_summary(
+    event_id: str,
+    home_abbr: str = "",
+    away_abbr: str = "",
+    include_league_fallback: bool = True,
+) -> Dict[str, Any]:
+    """
+    拉取单场深度数据（双源伤病合并：单场 summary + 全联盟 /injuries 兜底）：
+    - 显式返回 injury_fetch_ok / injury_source / injury_fetched_at，杜绝把抓取失败当全员健康
+    - 两队赛季核心领袖（得分王 / 助攻王 / 篮板王）
+    - 近 5 场战绩与完场四要素统计
+    """
+    fetched_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    j: Dict[str, Any] = {}
+    summary_ok = False
+    if event_id:
+        try:
+            with httpx.Client(timeout=12.0, follow_redirects=True, headers=HEADERS) as cli:
+                r = cli.get(f"{ESPN_NBA_BASE}/summary?event={event_id}")
+                if r.status_code == 200:
+                    j = r.json()
+                    summary_ok = True
+        except Exception:
+            summary_ok = False
+
+    # 1. 单场官方伤病报告
     injuries_by_team: Dict[str, List[Dict[str, Any]]] = {}
     for grp in j.get("injuries") or []:
         ab = normalize_abbr((grp.get("team") or {}).get("abbreviation") or (grp.get("team") or {}).get("displayName") or "")
+        if not is_valid_nba_abbr(ab):
+            continue
         plist = []
         for p in grp.get("injuries") or []:
-            ath = p.get("athlete") or {}
-            det = p.get("details") or {}
-            en_name = (ath.get("displayName") or "").strip()
-            jersey = str(ath.get("jersey") or "").strip()
-            pos = str((ath.get("position") or {}).get("abbreviation") or "").strip()
-            st_raw = str(p.get("status") or "").strip()
-            inj_date_raw = str(p.get("date") or "").strip()
-            days_injured = 0
-            if inj_date_raw:
-                try:
-                    idt = datetime.fromisoformat(inj_date_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
-                    days_injured = max(0, int((datetime.now(timezone.utc) - idt).total_seconds() // 86400))
-                except Exception:
-                    days_injured = 0
-            if days_injured >= 11:
-                freshness = "LONG_TERM"
-            elif days_injured >= 5:
-                freshness = "RECENT"
-            else:
-                freshness = "FRESH"
-            detail_cn = translate_injury_detail(det, str(p.get("shortComment") or ""))
-            plist.append(
-                {
-                    "name": en_name,
-                    "name_cn": player_to_cn(en_name),
-                    "jersey": jersey,
-                    "position": pos,
-                    "position_cn": pos_to_cn(pos),
-                    "status": st_raw,
-                    "status_cn": status_to_cn(st_raw),
-                    "is_star": is_known_star(en_name),
-                    "injury_date": inj_date_raw[:10],
-                    "days_injured": days_injured,
-                    "freshness": freshness,
-                    "detail": str(det.get("detail") or p.get("shortComment") or ""),
-                    "detail_cn": detail_cn,
-                    "return_date": str(det.get("returnDate") or ""),
-                }
-            )
-        if ab:
-            injuries_by_team[ab] = plist
+            item = _parse_injury_entry(p)
+            if item:
+                plist.append(item)
+        injuries_by_team[ab] = plist
+
+    # 1.5 全联盟 /injuries 双源合并兜底（优先保留单场 summary 更精细字段，再用全联盟表补全漏项）
+    league_ok = False
+    sources_used: List[str] = []
+    if summary_ok:
+        sources_used.append("ESPN单场官方报告")
+    if include_league_fallback:
+        lg_res = fetch_nba_league_injuries()
+        league_ok = bool(lg_res.get("ok"))
+        if league_ok:
+            sources_used.append("ESPN全联盟伤病库")
+            lg_map = lg_res.get("by_team") or {}
+            target_abbrs = [ab for ab in (normalize_abbr(home_abbr), normalize_abbr(away_abbr)) if is_valid_nba_abbr(ab)]
+            for ab in target_abbrs:
+                cur_list = list(injuries_by_team.get(ab) or [])
+                seen_keys: set[str] = set()
+                for x in cur_list:
+                    if x.get("athlete_id"):
+                        seen_keys.add(f"id:{x['athlete_id']}")
+                    nm = normalize_player_name(x.get("name") or "")
+                    if nm:
+                        seen_keys.add(f"nm:{nm}")
+                for item in lg_map.get(ab) or []:
+                    key_id = f"id:{item['athlete_id']}" if item.get("athlete_id") else ""
+                    key_nm = f"nm:{normalize_player_name(item.get('name') or '')}" if item.get("name") else ""
+                    if (key_id and key_id in seen_keys) or (key_nm and key_nm in seen_keys):
+                        continue
+                    cur_list.append(dict(item))
+                    if key_id:
+                        seen_keys.add(key_id)
+                    if key_nm:
+                        seen_keys.add(key_nm)
+                injuries_by_team[ab] = cur_list
+
+    injury_fetch_ok = summary_ok or league_ok
+    injury_source = " + ".join(sources_used) if sources_used else "拉取失败"
 
     # 2. 两队核心领袖（用于给伤停球员自动按“当家球星 vs 轮换角色”分权！）
     leaders_by_team: Dict[str, Dict[str, Any]] = {}
@@ -385,6 +508,9 @@ def fetch_nba_game_summary(event_id: str) -> Dict[str, Any]:
 
     return {
         "injuries": injuries_by_team,
+        "injury_fetch_ok": injury_fetch_ok,
+        "injury_source": injury_source,
+        "injury_fetched_at": fetched_iso,
         "leaders": leaders_by_team,
         "last5": last5_by_team,
         "box_stats": box_stats,
@@ -514,5 +640,8 @@ def fetch_nba_season_history(days_back: int = 60, force_refresh: bool = False) -
 
     df = pd.DataFrame(list(cached_by_id.values()))
     df["Date"] = pd.to_datetime(df["Date"])
+    # 严格按 days_back 裁剪窗口，防止长期运行的本地缓存持续混入窗口外过期赛季数据
+    cutoff_dt = pd.Timestamp(today_utc - timedelta(days=days_back))
+    df = df[df["Date"] >= cutoff_dt].copy()
     df = df.sort_values("KickoffUTC").reset_index(drop=True)
     return df

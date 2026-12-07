@@ -87,11 +87,16 @@ def _lock_upcoming_nba_parlays(games_out: List[Dict[str, Any]]) -> None:
                     "light": p.get("traffic_light"),
                     "margin_abs": abs(float(p.get("final_margin") or 0)),
                     "ml_odd": float(ml_odd) if ml_odd else None,
+                    "ml_code": rec,
                     "ml_label": ml_label,
-                    "sp_odd": float(sp_odd or 1.91),
+                    "sp_odd": float(sp_odd) if sp_odd else None,
+                    "sp_code": p.get("spread_pick"),
+                    "sp_line": p.get("spread_line"),
                     "sp_label": sp_label,
                     "sp_edge": float(p.get("spread_edge") or 0),
-                    "ou_odd": float(ou_odd or 1.91),
+                    "ou_odd": float(ou_odd) if ou_odd else None,
+                    "ou_code": p.get("total_pick"),
+                    "ou_line": p.get("total_line"),
                     "ou_label": ou_label,
                     "ou_edge": float(p.get("total_edge") or 0),
                 }
@@ -109,7 +114,18 @@ def _lock_upcoming_nba_parlays(games_out: List[Dict[str, Any]]) -> None:
             comb = round(legs[0]["ml_odd"] * legs[1]["ml_odd"], 2)
             save_parlay_snapshot(
                 day, "稳健胜负 2串1", "ml",
-                [{"game_id": x["g"]["game_id"], "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}", "pick_label": f"{x['ml_label']} @{x['ml_odd']:.2f}", "conf": round(x["sc"], 1)} for x in legs],
+                [
+                    {
+                        "game_id": x["g"]["game_id"],
+                        "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}",
+                        "pick_code": x["ml_code"],
+                        "line": None,
+                        "pick_odds": round(x["ml_odd"], 3),
+                        "pick_label": f"{x['ml_label']} @{x['ml_odd']:.2f}",
+                        "conf": round(x["sc"], 1),
+                    }
+                    for x in legs
+                ],
                 comb,
             )
 
@@ -126,31 +142,64 @@ def _lock_upcoming_nba_parlays(games_out: List[Dict[str, Any]]) -> None:
                 comb = round(b1["ml_odd"] * v1["ml_odd"], 2)
                 save_parlay_snapshot(
                     day, "稳带搏 2串1", "ml",
-                    [{"game_id": x["g"]["game_id"], "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}", "pick_label": f"{x['ml_label']} @{x['ml_odd']:.2f}", "conf": round(x["sc"], 1)} for x in (b1, v1)],
+                    [
+                        {
+                            "game_id": x["g"]["game_id"],
+                            "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}",
+                            "pick_code": x["ml_code"],
+                            "line": None,
+                            "pick_odds": round(x["ml_odd"], 3),
+                            "pick_label": f"{x['ml_label']} @{x['ml_odd']:.2f}",
+                            "conf": round(x["sc"], 1),
+                        }
+                        for x in (b1, v1)
+                    ],
                     comb,
                 )
 
-        # 3. 让分精选 2 串 1（严格宁缺毋滥：至少 2 场 Edge >= 2.8 分且非红灯）
-        sp_pool = [x for x in cands if x["sp_label"] and x["sp_edge"] >= 2.8]
+        # 3. 让分精选 2 串 1（严格宁缺毋滥：至少 2 场 Edge >= 2.8 分、有真实水位且非红灯）
+        sp_pool = [x for x in cands if x["sp_label"] and x["sp_odd"] and x["sp_edge"] >= 2.8]
         sp_pool.sort(key=lambda x: x["sp_edge"], reverse=True)
         if len(sp_pool) >= 2:
             legs = sp_pool[:2]
             comb = round(legs[0]["sp_odd"] * legs[1]["sp_odd"], 2)
             save_parlay_snapshot(
                 day, "让分精选 2串1", "spread",
-                [{"game_id": x["g"]["game_id"], "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}", "pick_label": f"{x['sp_label']} @{x['sp_odd']:.2f}", "conf": round(x["sc"], 1)} for x in legs],
+                [
+                    {
+                        "game_id": x["g"]["game_id"],
+                        "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}",
+                        "pick_code": x["sp_code"],
+                        "line": x["sp_line"],
+                        "pick_odds": round(x["sp_odd"], 3),
+                        "pick_label": f"{x['sp_label']} @{x['sp_odd']:.2f}",
+                        "conf": round(x["sc"], 1),
+                    }
+                    for x in legs
+                ],
                 comb,
             )
 
-        # 4. 大小分精选 2 串 1（至少 2 场 Edge >= 4.0 分且非红灯）
-        ou_pool = [x for x in cands if x["ou_label"] and x["ou_edge"] >= 4.0]
+        # 4. 大小分精选 2 串 1（至少 2 场 Edge >= 4.0 分、有真实水位且非红灯）
+        ou_pool = [x for x in cands if x["ou_label"] and x["ou_odd"] and x["ou_edge"] >= 4.0]
         ou_pool.sort(key=lambda x: x["ou_edge"], reverse=True)
         if len(ou_pool) >= 2:
             legs = ou_pool[:2]
             comb = round(legs[0]["ou_odd"] * legs[1]["ou_odd"], 2)
             save_parlay_snapshot(
                 day, "大小分精选 2串1", "total",
-                [{"game_id": x["g"]["game_id"], "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}", "pick_label": f"{x['ou_label']} @{x['ou_odd']:.2f}", "conf": round(x["sc"], 1)} for x in legs],
+                [
+                    {
+                        "game_id": x["g"]["game_id"],
+                        "match": f"{x['g']['away_team_cn']}@{x['g']['home_team_cn']}",
+                        "pick_code": x["ou_code"],
+                        "line": x["ou_line"],
+                        "pick_odds": round(x["ou_odd"], 3),
+                        "pick_label": f"{x['ou_label']} @{x['ou_odd']:.2f}",
+                        "conf": round(x["sc"], 1),
+                    }
+                    for x in legs
+                ],
                 comb,
             )
 
@@ -194,11 +243,26 @@ def export_static_site() -> Dict[str, Any]:
         pred_clean = None
         if pred:
             conf = compute_nba_confidence(pred)
+            created_bjt = ""
+            try:
+                created_bjt = (
+                    datetime.fromisoformat(str(pred["created_at"]).replace("Z", "+00:00"))
+                    .astimezone(BJT)
+                    .strftime("%m-%d %H:%M")
+                )
+            except Exception:
+                created_bjt = str(pred.get("created_at") or "")[:16]
+            raw_inj = _j(pred.get("injuries_json"), {})
+            if is_old_fin:
+                inj_export = {"fetch_status": "ARCHIVED_OLD", "summary": "历史完场超过36小时，伤病明细已归档精简"}
+            else:
+                inj_export = raw_inj
             pred_clean = {
                 "id": pred["id"],
                 "stage": pred["stage"],
                 "is_locked": bool(pred["is_locked"]),
                 "created_at": pred["created_at"],
+                "created_bjt": created_bjt,
                 "base_home_pts": pred["base_home_pts"],
                 "base_away_pts": pred["base_away_pts"],
                 "fatigue_delta": pred["fatigue_delta"],
@@ -227,7 +291,7 @@ def export_static_site() -> Dict[str, Any]:
                 "confidence": conf,
                 "intel_items": [] if is_old_fin else _j(pred.get("intel_items_json"), []),
                 "fatigue": {} if is_old_fin else _j(pred.get("fatigue_json"), {}),
-                "injuries": {} if is_old_fin else _j(pred.get("injuries_json"), {}),
+                "injuries": inj_export,
                 "value_ev": {} if is_old_fin else _j(pred.get("value_ev_json"), {}),
             }
 
@@ -506,7 +570,18 @@ NBA_HTML = r"""<!DOCTYPE html>
     function renderParlays(list) {
       const wrap = document.getElementById('parlayWrap');
       if (curStatus !== 'SCHEDULED') { wrap.innerHTML = ''; return; }
-      const cands = list.filter(g => g.prediction && g.prediction.traffic_light !== 'RED').map(g => {
+      // 严格仅取未开赛(SCHEDULED)且属于最近同一个比赛日(24h内)的比赛凑串，绝不混入LIVE或跨日比赛！
+      const nowMs = Date.now();
+      const schedOnly = list.filter(g => {
+        if (g.status !== 'SCHEDULED' || !g.prediction || g.prediction.traffic_light === 'RED') return false;
+        const t = Date.parse(g.kickoff_utc || '');
+        if (!isNaN(t) && (t - nowMs < 5 * 60 * 1000 || t - nowMs > 30 * 3600 * 1000)) return false;
+        return true;
+      });
+      const days = [...new Set(schedOnly.map(g => (g.kickoff_bjt || '').slice(0, 10)).filter(Boolean))].sort();
+      const targetDay = days[0] || '';
+      const dayGames = targetDay ? schedOnly.filter(g => (g.kickoff_bjt || '').slice(0, 10) === targetDay) : [];
+      const cands = dayGames.map(g => {
         const p = g.prediction, c = p.confidence || {}, od = latestOdds(g);
         const rec = p.recommended_ml;
         const mlOdd = rec === 'H' ? od.home_ml : od.away_ml;
@@ -514,17 +589,17 @@ NBA_HTML = r"""<!DOCTYPE html>
         const spLbl = p.spread_line != null && p.spread_pick
           ? (p.spread_pick === 'HOME_COVER' ? `${g.home_team_cn}${p.spread_line>0?'+':''}${p.spread_line}` : `${g.away_team_cn}${-p.spread_line>0?'+':''}${-p.spread_line}`)
           : null;
-        const spOdd = (p.spread_pick === 'HOME_COVER' ? od.spread_home_odds : od.spread_away_odds) || 1.91;
+        const spOdd = (p.spread_pick === 'HOME_COVER' ? od.spread_home_odds : od.spread_away_odds) || null;
         const ouLbl = p.total_line != null && p.total_pick
           ? (p.total_pick === 'OVER' ? `大分(>${p.total_line})` : `小分(<${p.total_line})`)
           : null;
-        const ouOdd = (p.total_pick === 'OVER' ? od.over_odds : od.under_odds) || 1.91;
+        const ouOdd = (p.total_pick === 'OVER' ? od.over_odds : od.under_odds) || null;
         return { g, p, c, sc: c.score || 0, light: p.traffic_light, mAbs: Math.abs(p.final_margin || 0), mlOdd, mlLbl, spLbl, spOdd, spEdge: p.spread_edge || 0, ouLbl, ouOdd, ouEdge: p.total_edge || 0 };
       });
 
       const bankers = cands.filter(x => x.light === 'GREEN' && x.sc >= 68 && x.mAbs >= 4.5 && x.mlOdd >= 1.18 && x.mlOdd <= 1.70).sort((a,b) => b.sc - a.sc);
-      const spElites = cands.filter(x => x.spLbl && x.spEdge >= 2.8).sort((a,b) => b.spEdge - a.spEdge);
-      const ouElites = cands.filter(x => x.ouLbl && x.ouEdge >= 4.0).sort((a,b) => b.ouEdge - a.ouEdge);
+      const spElites = cands.filter(x => x.spLbl && x.spOdd && x.spEdge >= 2.8).sort((a,b) => b.spEdge - a.spEdge);
+      const ouElites = cands.filter(x => x.ouLbl && x.ouOdd && x.ouEdge >= 4.0).sort((a,b) => b.ouEdge - a.ouEdge);
 
       const cards = [];
       if (bankers.length >= 2) {
@@ -579,7 +654,10 @@ NBA_HTML = r"""<!DOCTYPE html>
           : '待开盘';
         const fat = p?.fatigue || {};
         const b2bTag = (fat.home_b2b ? `<span class="badge b-yellow">🔋${g.home_team_cn}背靠背</span>` : '') + (fat.away_b2b ? `<span class="badge b-yellow">🔋${g.away_team_cn}背靠背</span>` : '');
-        const injCnt = ((p?.injuries?.home?.out_count)||0) + ((p?.injuries?.away?.out_count)||0);
+        const injObj = p?.injuries || {};
+        const injCnt = ((injObj.home?.out_count)||0) + ((injObj.away?.out_count)||0);
+        const starQCnt = ((injObj.home?.star_questionable?.length)||0) + ((injObj.away?.star_questionable?.length)||0);
+        const injUnverified = injObj.fetch_status === 'NOT_FETCHED' || injObj.fetch_status === 'FAILED';
         const bands = (p?.margin_bands || []).slice(0,2);
 
         return `
@@ -589,6 +667,7 @@ NBA_HTML = r"""<!DOCTYPE html>
                 ${g.stage_tag==='NBA杯'?'<span class="badge b-cup">🏆NBA杯</span>':''}
                 ${p ? `<span class="badge b-gold">No.${idx+1} · ${c.score.toFixed(0)}分</span>` : ''}
                 <span style="font-size:11px;color:var(--muted);">北京时间 ${(g.kickoff_bjt||'').slice(5)} ${p?.is_locked?'🔒锁盘':''}</span>
+                ${p?.created_bjt ? `<span style="font-size:10px;color:#64748b;">更新 ${p.created_bjt}</span>` : ''}
               </div>
               ${p ? lightBadge(p.traffic_light) : '<span class="badge b-muted">待出模型</span>'}
             </div>
@@ -616,6 +695,8 @@ NBA_HTML = r"""<!DOCTYPE html>
                 ${bands.map(b=>`<span class="badge b-muted">${b.label} ${(b.prob*100).toFixed(0)}%</span>`).join('')}
                 ${b2bTag}
                 ${injCnt>0?`<span class="badge b-red">🏥伤缺${injCnt}人</span>`:''}
+                ${starQCnt>0?`<span class="badge b-yellow">⚠️核心成疑${starQCnt}人</span>`:''}
+                ${injUnverified?`<span class="badge b-yellow">⚠️伤病未同步</span>`:''}
                 ${g.gpt_intel ? (g.gpt_intel.risk_level==='HIGH' ? '<span class="badge b-red">🤖GPT高危预警</span>' : '<span class="badge b-muted">🤖GPT已风控</span>') : ''}
               </div>
             ` : `<div style="font-size:12px;color:var(--muted);margin-top:6px;">等待云端临场窗口生成三层量化预测</div>`}
@@ -653,11 +734,17 @@ NBA_HTML = r"""<!DOCTYPE html>
       const bands = p.margin_bands || [];
       const hInjs = (inj.home && inj.home.players) || [];
       const aInjs = (inj.away && inj.away.players) || [];
+      const emptyInjMsg = (inj.fetch_status === 'NOT_FETCHED' || inj.fetch_status === 'FAILED')
+        ? '<span style="color:#fbbf24;">⚠️ 伤病暂未拉取/接口失败（非全员健康）</span>'
+        : (inj.fetch_status === 'ARCHIVED_OLD'
+          ? '<span style="color:var(--muted);">已归档历史赛程</span>'
+          : '<span style="color:#86efac;">✅ 已核实：暂无伤病报告</span>');
+      const injMetaTxt = inj.fetched_at ? `数据来源：${inj.source || 'ESPN'} · 核实于 ${inj.fetched_at.slice(0,16).replace('T',' ')} UTC` : '';
 
       sheet.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <div>
-            <div style="font-size:11px;color:var(--accent);">北京时间 ${g.kickoff_bjt} · ${g.venue || ''}</div>
+            <div style="font-size:11px;color:var(--accent);">北京时间 ${g.kickoff_bjt} · ${g.venue || ''} · 预测更新 ${p.created_bjt || ''} ${p.is_locked?'🔒已锁盘':''}</div>
             <div style="font-size:18px;font-weight:800;">${g.away_team_cn}(客) @ ${g.home_team_cn}(主)</div>
           </div>
           <button class="btn" onclick="closeSheet()">✕ 关闭</button>
@@ -678,7 +765,8 @@ NBA_HTML = r"""<!DOCTYPE html>
         <div class="box">
           <h4>🔋 体能与 🏥 官方伤病报告</h4>
           <div style="font-size:12px;margin-bottom:6px;">${fat.summary || '常规休整'}</div>
-          <div style="font-size:12px;color:#fca5a5;margin-bottom:6px;">${inj.summary || '暂无官方伤病报告'}</div>
+          <div style="font-size:12px;color:#fca5a5;margin-bottom:4px;">${inj.summary || '暂无官方伤病报告'}</div>
+          ${injMetaTxt ? `<div style="font-size:10px;color:#64748b;margin-bottom:6px;">${injMetaTxt}</div>` : ''}
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
             <div>
               <strong style="color:#93c5fd;">客队 ${g.away_team_cn}：</strong>
@@ -692,7 +780,7 @@ NBA_HTML = r"""<!DOCTYPE html>
                   const stColor = st.includes('缺阵') || st.includes('禁赛') ? '#f87171' : '#fbbf24';
                   const fr = x.freshness === 'LONG_TERM' ? `<span style="font-size:10px;color:#94a3b8;background:#0f172a;border:1px solid #334155;border-radius:4px;padding:0 4px;margin-left:3px;">⏳长伤${x.days_injured||''}天</span>` : (x.freshness === 'FRESH' ? `<span style="font-size:10px;color:#fca5a5;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);border-radius:4px;padding:0 4px;margin-left:3px;">🆕突发</span>` : '');
                   return `<div style="line-height:1.45;">${num}${cn}${x.is_star?' ⭐':''}${pos}${det} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span>${fr}</div>`;
-                }).join('') : '<span style="color:var(--muted);">全员健康/无报告</span>'}
+                }).join('') : emptyInjMsg}
               </div>
             </div>
             <div>
@@ -707,7 +795,7 @@ NBA_HTML = r"""<!DOCTYPE html>
                   const stColor = st.includes('缺阵') || st.includes('禁赛') ? '#f87171' : '#fbbf24';
                   const fr = x.freshness === 'LONG_TERM' ? `<span style="font-size:10px;color:#94a3b8;background:#0f172a;border:1px solid #334155;border-radius:4px;padding:0 4px;margin-left:3px;">⏳长伤${x.days_injured||''}天</span>` : (x.freshness === 'FRESH' ? `<span style="font-size:10px;color:#fca5a5;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);border-radius:4px;padding:0 4px;margin-left:3px;">🆕突发</span>` : '');
                   return `<div style="line-height:1.45;">${num}${cn}${x.is_star?' ⭐':''}${pos}${det} <span style="color:${stColor};font-weight:700;font-size:11px;">[${st}]</span>${fr}</div>`;
-                }).join('') : '<span style="color:var(--muted);">全员健康/无报告</span>'}
+                }).join('') : emptyInjMsg}
               </div>
             </div>
           </div>
@@ -732,8 +820,8 @@ NBA_HTML = r"""<!DOCTYPE html>
             <div style="font-size:12px;font-weight:700;color:var(--accent);margin:8px 0 4px;">📅 ${d}</div>
             <div class="parlay-grid">${pls.map(pl => `
               <div class="parlay-card" style="border-color:${pl.hit?'rgba(34,197,94,.55)':'rgba(239,68,68,.45)'};">
-                <div style="display:flex;justify-content:space-between;"><strong>${pl.icon} ${pl.name} 🔒</strong><strong style="color:${pl.hit?'#4ade80':'#f87171'};">${pl.hit?'✅全中红单':`❌错${pl.miss_legs}场·返0`} ${pl.profit!=null?(pl.profit>=0?`+${pl.profit}元`:`${pl.profit}元`):''}</strong></div>
-                ${pl.legs.map(l=>`<div class="parlay-leg" style="cursor:default;"><span>${l.match}</span><span>${l.pick} → <strong style="color:${l.hit?'#4ade80':'#f87171'};">${l.score} ${l.hit?'对':'错'}</strong></span></div>`).join('')}
+                <div style="display:flex;justify-content:space-between;"><strong>${pl.icon} ${pl.name} 🔒</strong><strong style="color:${pl.push?'#fbbf24':(pl.hit?'#4ade80':'#f87171')};">${pl.push?'⚖️走水退本':(pl.hit?'✅全中红单':`❌错${pl.miss_legs}场·返0`)} ${pl.profit!=null?(pl.profit>=0?`+${pl.profit}元`:`${pl.profit}元`):''}</strong></div>
+                ${pl.legs.map(l=>`<div class="parlay-leg" style="cursor:default;"><span>${l.match}</span><span>${l.pick} → <strong style="color:${l.push?'#fbbf24':(l.hit?'#4ade80':'#f87171')};">${l.score} ${l.push?'走水':(l.hit?'对':'错')}</strong></span></div>`).join('')}
               </div>`).join('')}
             </div>`).join('')}
         </div>` : '';

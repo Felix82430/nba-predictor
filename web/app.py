@@ -36,7 +36,7 @@ def get_data_json():
 @app.post("/api/refresh")
 def api_refresh():
     s = sync_nba(days_back=2, days_ahead=4)
-    n = ensure_upcoming_predicted_for_web(max_per_run=25)
+    n = ensure_upcoming_predicted_for_web(max_per_run=25, force_refresh_stale=True)
     rev = review_finished_nba_games()
     exp = export_static_site()
     return {"ok": True, "sync": s, "predicted": n, "reviewed": len(rev), "export": exp}

@@ -64,8 +64,12 @@ NAME_TO_ABBR["76ers"] = "PHI"
 def normalize_abbr(raw: str) -> str:
     if not raw:
         return ""
-    s = raw.strip()
+    s = str(raw).strip()
+    if not s:
+        return ""
     up = s.upper()
+    if up in ("TBD", "UNK", "N/A", "NONE", "NULL"):
+        return ""
     if up in NBA_TEAMS:
         return up
     if up in ABBR_ALIAS:
@@ -73,17 +77,22 @@ def normalize_abbr(raw: str) -> str:
     low = s.lower()
     if low in NAME_TO_ABBR:
         return NAME_TO_ABBR[low]
-    for k, v in NAME_TO_ABBR.items():
-        if k in low or low in k:
-            return v
-    return up[:4]
+    if len(low) >= 3:
+        for k, v in NAME_TO_ABBR.items():
+            if len(k) >= 3 and (k in low or low in k):
+                return v
+    return ""
+
+
+def is_valid_nba_abbr(abbr: str) -> bool:
+    return bool(abbr and abbr in NBA_TEAMS)
 
 
 def get_team_info(raw: str) -> Dict[str, Any]:
     ab = normalize_abbr(raw)
     if ab in NBA_TEAMS:
         return {"abbr": ab, **NBA_TEAMS[ab]}
-    return {"abbr": ab or "UNK", "en": raw, "cn": raw, "conf": "WEST", "div": "", "lat": 39.0, "lon": -95.0, "alt_m": 100}
+    return {"abbr": "UNK", "en": raw, "cn": raw, "conf": "WEST", "div": "", "lat": 39.0, "lon": -95.0, "alt_m": 100}
 
 
 def to_cn_team(raw: str) -> str:

@@ -73,13 +73,13 @@ def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _call_openai_compat(prompt: str, base_url: str, api_key: str, model: str) -> Optional[str]:
+def _call_openai_compat(prompt: str, base_url: str, api_key: str, model: str) -> tuple[Optional[str], str]:
     try:
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         if "models.github.ai" in base_url:
             headers["Accept"] = "application/vnd.github+json"
             headers["X-GitHub-Api-Version"] = "2022-11-28"
-        with httpx.Client(timeout=40.0, follow_redirects=True) as cli:
+        with httpx.Client(timeout=45.0, follow_redirects=True) as cli:
             r = cli.post(
                 base_url,
                 headers=headers,
@@ -90,32 +90,44 @@ def _call_openai_compat(prompt: str, base_url: str, api_key: str, model: str) ->
                         {"role": "user", "content": prompt},
                     ],
                     "temperature": 0.2,
-                    "max_tokens": 1400,
+                    "max_tokens": 1600,
                 },
             )
-            if r.status_code != 200 or "json" not in (r.headers.get("content-type") or "").lower():
-                return None
+            if r.status_code != 200:
+                return None, f"HTTP {r.status_code}: {r.text[:160]}"
+            if "json" not in (r.headers.get("content-type") or "").lower():
+                return None, f"非JSON响应: {r.headers.get('content-type')}"
             data = r.json()
-            return (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-    except Exception:
-        return None
+            txt = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            return (txt, "ok") if txt else (None, "空content响应")
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
 
 
 def _find_codex_bin() -> Optional[str]:
-    for cand in ("codex.cmd", "codex"):
+    for cand in ("codex.cmd", "codex.exe", "codex"):
         found = shutil.which(cand)
         if found and not found.lower().endswith(".ps1"):
             return found
     npm_cmd = Path(os.environ.get("APPDATA", "")) / "npm" / "codex.cmd"
     if npm_cmd.exists():
         return str(npm_cmd)
+    # 兼容 Windows Microsoft Store 安装的官方 OpenAI Codex 桌面端内置二进制
+    win_apps = Path(r"C:\Program Files\WindowsApps")
+    if win_apps.exists():
+        try:
+            cands = sorted(win_apps.glob("OpenAI.Codex_*/app/resources/codex.exe"), reverse=True)
+            if cands:
+                return str(cands[0])
+        except Exception:
+            pass
     return None
 
 
-def _call_local_codex(prompt: str) -> Optional[str]:
+def _call_local_codex(prompt: str) -> tuple[Optional[str], str]:
     codex_bin = _find_codex_bin()
     if not codex_bin:
-        return None
+        return None, "未找到本机Codex"
     ensure_dirs()
     fd, tmp_path = tempfile.mkstemp(prefix="codex_nba_", suffix=".txt", dir=str(CACHE_DIR))
     os.close(fd)
@@ -130,15 +142,17 @@ def _call_local_codex(prompt: str) -> Optional[str]:
             text=True,
             encoding="utf-8",
             capture_output=True,
-            timeout=90,
+            timeout=95,
         )
         if Path(tmp_path).exists():
             txt = Path(tmp_path).read_text(encoding="utf-8", errors="ignore").strip()
             if txt:
-                return txt
-        return proc.stdout.strip() if proc.returncode == 0 else None
-    except Exception:
-        return None
+                return txt, "ok"
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip(), "ok"
+        return None, f"codex退出码{proc.returncode}: {(proc.stderr or '')[:120]}"
+    except Exception as e:
+        return None, f"codex异常({type(e).__name__}): {e}"
     finally:
         try:
             Path(tmp_path).unlink(missing_ok=True)
@@ -146,37 +160,41 @@ def _call_local_codex(prompt: str) -> Optional[str]:
             pass
 
 
-def _invoke_gpt(prompt: str) -> tuple[Optional[str], str]:
+def _invoke_gpt(prompt: str) -> tuple[Optional[str], str, str]:
     """双线智能路由：标准 API → 云端 GitHub Models 免费 GPT → 本机官方 Codex (GPT 会员)"""
+    errs: List[str] = []
     oa_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
     if oa_key:
         base = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1/chat/completions").strip()
         model = (os.environ.get("OPENAI_MODEL") or "gpt-4o-mini").strip()
-        res = _call_openai_compat(prompt, base, oa_key, model)
+        res, err = _call_openai_compat(prompt, base, oa_key, model)
         if res:
-            return res, f"OpenAI API ({model})"
+            return res, f"OpenAI API ({model})", "ok"
+        errs.append(f"OpenAI_API({err})")
 
     if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_TOKEN"):
-        res = _call_openai_compat(
+        res, err = _call_openai_compat(
             prompt,
             "https://models.github.ai/inference/chat/completions",
             os.environ["GITHUB_TOKEN"].strip(),
             "openai/gpt-4o-mini",
         )
         if res:
-            return res, "GitHub Models (GPT-4o-mini 免费云端)"
+            return res, "GitHub Models (GPT-4o-mini 免费云端)", "ok"
+        errs.append(f"GitHubModels({err})")
 
-    res = _call_local_codex(prompt)
+    res, err = _call_local_codex(prompt)
     if res:
-        return res, "OpenAI Codex (本机 GPT 会员)"
+        return res, "OpenAI Codex (本机 GPT 会员)", "ok"
+    errs.append(f"LocalCodex({err})")
 
-    return None, ""
+    return None, "", " | ".join(errs)
 
 
 def refresh_nba_gpt_intel(games_out: List[Dict[str, Any]], max_games: int = 8, force: bool = False) -> Dict[str, Any]:
     """
-    批量对未来 36 小时内有预测的 NBA 焦点赛程生成只读风控点评并缓存。
-    返回完整缓存字典 {game_id: intel_obj}。
+    分小批（每批最多 4 场防 max_tokens 截断）对未来 42 小时内有预测的 NBA 焦点赛程生成只读风控点评并缓存。
+    打印明确诊断日志（绝不静默吞错），返回完整缓存字典 {game_id: intel_obj}。
     """
     cache = load_gpt_intel_cache()
     now_utc = datetime.now(timezone.utc)
@@ -188,7 +206,7 @@ def refresh_nba_gpt_intel(games_out: List[Dict[str, Any]], max_games: int = 8, f
         try:
             kdt = datetime.fromisoformat(str(g["kickoff_utc"]).replace("Z", "+00:00"))
             hrs = (kdt - now_utc).total_seconds() / 3600.0
-            if not (0.0 <= hrs <= 36.0):
+            if not (0.0 <= hrs <= 42.0):
                 continue
         except Exception:
             continue
@@ -200,46 +218,53 @@ def refresh_nba_gpt_intel(games_out: List[Dict[str, Any]], max_games: int = 8, f
     if not need:
         return cache
 
-    batch = need[:max_games]
-    briefs = []
-    for g in batch:
-        p = g["prediction"]
-        c = p.get("confidence") or {}
-        inj = p.get("injuries") or {}
-        fat = p.get("fatigue") or {}
-        briefs.append(
-            {
-                "game_id": g["game_id"],
-                "matchup": f"{g['away_team_cn']}(客 {g.get('away_record','')}) @ {g['home_team_cn']}(主 {g.get('home_record','')})",
-                "kickoff_bjt": g["kickoff_bjt"],
-                "model_proj": f"预计 {g['away_team_cn']} {p['final_away_pts']}:{p['final_home_pts']} {g['home_team_cn']}（主净胜{p['final_margin']:+.1f} / 总分{p['final_total']:.1f}）",
-                "ml_pick": f"{g['home_team_cn']}胜" if p["recommended_ml"] == "H" else f"{g['away_team_cn']}胜",
-                "confidence": f"{c.get('score',0)}分 {p.get('traffic_light')}",
-                "spread": (
-                    f"{'主让'+str(abs(p['spread_line']))+'分' if p['spread_line']<0 else ('主受让'+str(p['spread_line'])+'分' if p['spread_line']>0 else '平手盘')}"
-                    f"({p['spread_line']:+.1f}) / 推{'主队过盘' if p.get('spread_pick')=='HOME_COVER' else '客队过盘'} (优势{p.get('spread_edge')}分)"
-                ) if p.get("spread_line") is not None else "暂无让分盘",
-                "total": f"总分线{p.get('total_line')} / 推{p.get('total_pick')} (优势{p.get('total_edge')})",
-                "fatigue": fat.get("summary", ""),
-                "injuries": inj.get("summary", ""),
-                "odds_trend": p.get("odds_trend_note", ""),
-                "traffic_note": p.get("traffic_note", ""),
-            }
+    target_list = need[:max_games]
+    chunk_size = 4
+    total_saved = 0
+    for start in range(0, len(target_list), chunk_size):
+        batch = target_list[start : start + chunk_size]
+        briefs = []
+        for g in batch:
+            p = g["prediction"]
+            c = p.get("confidence") or {}
+            inj = p.get("injuries") or {}
+            fat = p.get("fatigue") or {}
+            briefs.append(
+                {
+                    "game_id": g["game_id"],
+                    "matchup": f"{g['away_team_cn']}(客 {g.get('away_record','')}) @ {g['home_team_cn']}(主 {g.get('home_record','')})",
+                    "kickoff_bjt": g["kickoff_bjt"],
+                    "model_proj": f"预计 {g['away_team_cn']} {p['final_away_pts']}:{p['final_home_pts']} {g['home_team_cn']}（主净胜{p['final_margin']:+.1f} / 总分{p['final_total']:.1f}）",
+                    "ml_pick": f"{g['home_team_cn']}胜" if p["recommended_ml"] == "H" else f"{g['away_team_cn']}胜",
+                    "confidence": f"{c.get('score',0)}分 {p.get('traffic_light')}",
+                    "spread": (
+                        f"{'主让'+str(abs(p['spread_line']))+'分' if p['spread_line']<0 else ('主受让'+str(p['spread_line'])+'分' if p['spread_line']>0 else '平手盘')}"
+                        f"({p['spread_line']:+.1f}) / 推{'主队过盘' if p.get('spread_pick')=='HOME_COVER' else '客队过盘'} (优势{p.get('spread_edge')}分)"
+                    ) if p.get("spread_line") is not None else "暂无让分盘",
+                    "total": f"总分线{p.get('total_line')} / 推{p.get('total_pick')} (优势{p.get('total_edge')})",
+                    "fatigue": fat.get("summary", ""),
+                    "injuries": inj.get("summary", ""),
+                    "odds_trend": p.get("odds_trend_note", ""),
+                    "traffic_note": p.get("traffic_note", ""),
+                }
+            )
+
+        prompt = (
+            "请你以【冷静挑刺的 NBA 资深风控合伙人】身份，审阅以下即将开打的 NBA 量化预测摘要。"
+            "你只做【只读风控与情报核查】，不要瞎改胜率或瞎猜精确比分。\n"
+            "严格输出一个 JSON 对象，Key 必须是每场的 game_id，Value 格式固定为：\n"
+            '{"headline":"不超过24字的一针见血风控定性","risk_level":"LOW或MEDIUM或HIGH",'
+            '"watch_points":["看点1(结合伤病/背靠背/让分)","看点2"],"cold_water":"一句话泼冷水：指出最可能翻车的隐患"}\n\n'
+            "待审场次：\n" + json.dumps(briefs, ensure_ascii=False)
         )
 
-    prompt = (
-        "请你以【冷静挑刺的 NBA 资深风控合伙人】身份，审阅以下即将开打的 NBA 量化预测摘要。"
-        "你只做【只读风控与情报核查】，不要瞎改胜率或瞎猜精确比分。\n"
-        "严格输出一个 JSON 对象，Key 必须是每场的 game_id，Value 格式固定为：\n"
-        '{"headline":"不超过24字的一针见血风控定性","risk_level":"LOW或MEDIUM或HIGH",'
-        '"watch_points":["看点1(结合伤病/背靠背/让分)","看点2"],"cold_water":"一句话泼冷水：指出最可能翻车的隐患"}\n\n'
-        "待审场次：\n" + json.dumps(briefs, ensure_ascii=False)
-    )
-
-    raw, provider = _invoke_gpt(prompt)
-    parsed = _extract_json_obj(raw or "")
-    if parsed:
+        raw, provider, diag = _invoke_gpt(prompt)
+        parsed = _extract_json_obj(raw or "")
+        if not parsed:
+            print(f"[GPT风控诊断] 批次({len(batch)}场)未产出合法JSON | 原因={diag} | 原始前120字={(raw or '')[:120]}")
+            continue
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        batch_saved = 0
         for g in batch:
             gid = g["game_id"]
             item = parsed.get(gid)
@@ -255,5 +280,9 @@ def refresh_nba_gpt_intel(games_out: List[Dict[str, Any]], max_games: int = 8, f
                     "provider": provider,
                     "updated_at": ts,
                 }
+                batch_saved += 1
+        total_saved += batch_saved
+        print(f"[GPT风控诊断] 批次成功入库 {batch_saved}/{len(batch)} 场 | 通道={provider}")
+    if total_saved > 0:
         save_gpt_intel_cache(cache)
     return cache

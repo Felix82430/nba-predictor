@@ -45,9 +45,9 @@ def send_feishu_card(
         with httpx.Client(timeout=10.0) as cli:
             r = cli.post(url, json=payload)
             d = r.json()
-            if r.status_code == 200 and d.get("code", 0) == 0:
+            if r.status_code == 200 and isinstance(d, dict) and d.get("code") == 0:
                 return {"ok": True, "response": d}
-            return {"ok": False, "error": f"飞书返回异常：{d}"}
+            return {"ok": False, "error": f"飞书返回异常(HTTP {r.status_code})：{d}"}
     except Exception as e:
         return {"ok": False, "error": f"飞书推送异常：{e}"}
 
