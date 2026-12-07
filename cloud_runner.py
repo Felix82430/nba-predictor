@@ -266,7 +266,7 @@ def ensure_upcoming_predicted_for_web(max_per_run: int = 24, force_refresh_stale
         try:
             kdt = datetime.fromisoformat(r["kickoff_utc"].replace("Z", "+00:00"))
             hrs = (kdt - now_utc).total_seconds() / 3600.0
-            if not (0.05 <= hrs <= 48.0):
+            if not (0.05 <= hrs <= 56.0):
                 continue
         except Exception:
             continue
@@ -287,7 +287,8 @@ def ensure_upcoming_predicted_for_web(max_per_run: int = 24, force_refresh_stale
                 continue
         except Exception:
             pass
-        predict_nba_game(r, stage="PREMATCH", lock=False, fetch_live_summary=(hrs <= 24.0))
+        # 56小时内统一拉取单场 summary + 全联盟 /injuries 双源，确保球衣号与核心领袖 100% 齐全
+        predict_nba_game(r, stage="PREMATCH", lock=False, fetch_live_summary=True)
         done += 1
     return done
 

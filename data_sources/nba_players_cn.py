@@ -263,7 +263,34 @@ PLAYER_CN_MAP: Dict[str, str] = {
     "clint capela": "克林特·卡佩拉",
     "onyeka okongwu": "奥涅卡·奥孔古",
     "larry nance jr.": "小拉里·南斯",
-    "lu dort": "卢·多特",
+    "lu dort": "吕冈茨·多特",
+    "luguentz dort": "吕冈茨·多特",
+    "asa newell": "阿萨·纽维尔",
+    "mouhamed gueye": "穆罕默德·盖耶",
+    "henri veesaar": "亨利·维萨尔",
+    "egor demin": "叶戈尔·德明",
+    "nolan traore": "诺兰·特劳雷",
+    "meleek thomas": "梅利克·托马斯",
+    "marcus sasser": "马库斯·萨瑟",
+    "tarik biberovic": "塔里克·比贝罗维奇",
+    "sergio de larrea": "塞尔吉奥·德·拉雷亚",
+    "javonte green": "贾冯特·格林",
+    "johnny furphy": "约翰尼·弗菲",
+    "quenton jackson": "昆顿·杰克逊",
+    "ben sheppard": "本·谢泼德",
+    "yanic konan niederhauser": "亚尼克·科南·尼德豪泽",
+    "cameron boozer": "卡梅隆·布泽尔",
+    "richie saunders": "里奇·桑德斯",
+    "pelle larsson": "佩莱·拉尔森",
+    "karlo matkovic": "卡洛·马特科维奇",
+    "julian reese": "朱利安·里斯",
+    "jaden akins": "杰登·阿金斯",
+    "jaylin williams": "杰林·威廉姆斯",
+    "thomas sorber": "托马斯·索伯",
+    "izaiyah nelson": "以赛亚·纳尔逊",
+    "noah penda": "诺亚·彭达",
+    "ariel hukporti": "阿里尔·胡克波蒂",
+    "jayden quaintance": "杰登·奎因坦斯",
     "alex caruso": "亚历克斯·卡鲁索",
     "isaiah hartenstein": "以赛亚·哈尔滕施泰因",
     "cason wallace": "卡森·华莱士",
@@ -445,8 +472,68 @@ _NORM_STAR_SET = {normalize_player_name(x) for x in NBA_STAR_PLAYERS}
 _NORM_STAR_NODOT = {x.replace(".", "") for x in _NORM_STAR_SET}
 
 
+# 常见英文音节→中文音译表（用于极端冷门双向合同新人的全中文兜底，杜绝出现半中半英残片）
+_SYL_MAP = [
+    ("tion", "申"), ("sion", "森"), ("sch", "施"), ("tch", "奇"), ("ck", "克"),
+    ("ch", "奇"), ("sh", "什"), ("th", "斯"), ("ph", "菲"), ("wh", "威"),
+    ("qu", "奎"), ("gh", ""), ("ng", "昂"), ("nk", "克"), ("vic", "维奇"),
+    ("ski", "斯基"), ("sky", "斯基"), ("son", "森"), ("sen", "森"), ("ton", "顿"),
+    ("man", "曼"), ("men", "门"), ("ler", "勒"), ("ner", "纳"), ("ter", "特"),
+    ("der", "德"), ("ber", "伯"), ("per", "珀"), ("ver", "弗"), ("ker", "克"),
+    ("ger", "格"), ("ser", "瑟"), ("mer", "默"), ("fer", "弗"), ("ley", "利"),
+    ("ney", "尼"), ("rey", "雷"), ("vey", "维"), ("by", "比"), ("dy", "迪"),
+    ("fy", "菲"), ("gy", "吉"), ("ky", "基"), ("ly", "利"), ("my", "米"),
+    ("ny", "尼"), ("py", "皮"), ("ry", "里"), ("sy", "西"), ("ty", "蒂"),
+    ("vy", "维"), ("zy", "齐"), ("ba", "巴"), ("be", "贝"), ("bi", "比"),
+    ("bo", "博"), ("bu", "布"), ("ca", "卡"), ("ce", "塞"), ("ci", "西"),
+    ("co", "科"), ("cu", "库"), ("da", "达"), ("de", "德"), ("di", "迪"),
+    ("do", "多"), ("du", "杜"), ("fa", "法"), ("fe", "费"), ("fi", "菲"),
+    ("fo", "福"), ("fu", "富"), ("ga", "加"), ("ge", "格"), ("gi", "吉"),
+    ("go", "戈"), ("gu", "古"), ("ha", "哈"), ("he", "赫"), ("hi", "希"),
+    ("ho", "霍"), ("hu", "胡"), ("ja", "贾"), ("je", "杰"), ("ji", "吉"),
+    ("jo", "乔"), ("ju", "朱"), ("ka", "卡"), ("ke", "凯"), ("ki", "基"),
+    ("ko", "科"), ("ku", "库"), ("la", "拉"), ("le", "莱"), ("li", "利"),
+    ("lo", "洛"), ("lu", "卢"), ("ma", "马"), ("me", "梅"), ("mi", "米"),
+    ("mo", "莫"), ("mu", "穆"), ("na", "纳"), ("ne", "内"), ("ni", "尼"),
+    ("no", "诺"), ("nu", "努"), ("pa", "帕"), ("pe", "佩"), ("pi", "皮"),
+    ("po", "波"), ("pu", "普"), ("ra", "拉"), ("re", "雷"), ("ri", "里"),
+    ("ro", "罗"), ("ru", "鲁"), ("sa", "萨"), ("se", "塞"), ("si", "西"),
+    ("so", "索"), ("su", "苏"), ("ta", "塔"), ("te", "特"), ("ti", "蒂"),
+    ("to", "托"), ("tu", "图"), ("va", "瓦"), ("ve", "维"), ("vi", "维"),
+    ("vo", "沃"), ("vu", "武"), ("wa", "瓦"), ("we", "韦"), ("wi", "威"),
+    ("wo", "沃"), ("wu", "伍"), ("ya", "亚"), ("ye", "叶"), ("yi", "伊"),
+    ("yo", "约"), ("yu", "尤"), ("za", "扎"), ("ze", "泽"), ("zi", "齐"),
+    ("zo", "佐"), ("zu", "祖"),
+    ("a", "阿"), ("e", "埃"), ("i", "伊"), ("o", "奥"), ("u", "乌"),
+    ("b", "布"), ("c", "克"), ("d", "德"), ("f", "夫"), ("g", "格"),
+    ("h", "赫"), ("j", "杰"), ("k", "克"), ("l", "尔"), ("m", "姆"),
+    ("n", "恩"), ("p", "普"), ("r", "尔"), ("s", "斯"), ("t", "特"),
+    ("v", "夫"), ("w", "夫"), ("x", "克斯"), ("y", "伊"), ("z", "兹"),
+]
+
+
+def _transliterate_word(word: str) -> str:
+    w = re.sub(r"[^a-z]", "", normalize_player_name(word))
+    if not w:
+        return ""
+    out = []
+    i = 0
+    while i < len(w):
+        matched = False
+        for pat, zh in _SYL_MAP:
+            if w.startswith(pat, i):
+                if zh:
+                    out.append(zh)
+                i += len(pat)
+                matched = True
+                break
+        if not matched:
+            i += 1
+    return "".join(out)[:6]
+
+
 def player_to_cn(en_name: str) -> str:
-    """将 NBA 球员英文名转为权威中文译名（核心 350+ 精准映射 + 去重音归一化 + 姓氏词库兜底）"""
+    """将 NBA 球员英文名转为权威中文译名（核心 380+ 精准映射 + 去重音归一化 + 姓氏词库 + 音节兜底，杜绝残余英文）"""
     if not en_name:
         return ""
     clean = re.sub(r"\s+", " ", str(en_name).strip())
@@ -456,22 +543,33 @@ def player_to_cn(en_name: str) -> str:
     low_nodot = low.replace(".", "")
     if low_nodot in _NORM_PLAYER_CN_NODOT:
         return _NORM_PLAYER_CN_NODOT[low_nodot]
-    # 词根拼接兜底
+    # 词根拼接 + 连字符拆分 + 音节音译兜底
     parts = clean.split(" ")
     cn_parts = []
     prefix_jr = False
-    matched_any = False
     for pt in parts:
         pl = normalize_player_name(pt)
         if pl in ("jr.", "jr"):
             prefix_jr = True
             continue
+        if pl in ("ii", "iii", "iv"):
+            cn_parts.append({"ii": "二世", "iii": "三世", "iv": "四世"}[pl])
+            continue
+        # 常见两位首字母缩写名保留（如 OG / RJ / PJ / CJ / TJ / JJ / AJ / GG / VJ）
+        if re.fullmatch(r"[A-Za-z]\.?[A-Za-z]\.?", pt):
+            cn_parts.append(pt.replace(".", "").upper())
+            continue
+        if "-" in pt:
+            sub_zh = [_TOKEN_CN.get(normalize_player_name(s)) or _transliterate_word(s) for s in pt.split("-") if s]
+            cn_parts.append("-".join(x for x in sub_zh if x))
+            continue
         if pl in _TOKEN_CN:
             cn_parts.append(_TOKEN_CN[pl])
-            matched_any = True
         else:
-            cn_parts.append(pt)
-    if not matched_any:
+            zh = _transliterate_word(pt)
+            if zh:
+                cn_parts.append(zh)
+    if not cn_parts:
         return clean
     joined = "·".join(cn_parts).replace("·二世", "二世").replace("·三世", "三世").replace("·四世", "四世")
     return ("小" + joined) if prefix_jr else joined

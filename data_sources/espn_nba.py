@@ -278,6 +278,57 @@ def fetch_nba_scoreboard(days_back: int = 2, days_ahead: int = 4) -> List[Dict[s
 
 
 _LEAGUE_INJURY_MEM_CACHE: Dict[str, Any] = {"fetched_at": None, "ts": 0.0, "ok": False, "by_team": {}}
+_JERSEY_MEM_CACHE: Dict[str, Dict[str, str]] = {}
+
+
+def _load_jersey_cache() -> Dict[str, Dict[str, str]]:
+    global _JERSEY_MEM_CACHE
+    if _JERSEY_MEM_CACHE:
+        return _JERSEY_MEM_CACHE
+    ensure_dirs()
+    cp = CACHE_DIR / "nba_jerseys_cache.json"
+    if cp.exists():
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromtimestamp(cp.stat().st_mtime, timezone.utc)).total_seconds()
+            if age < 24 * 3600:
+                raw = json.loads(cp.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    _JERSEY_MEM_CACHE = raw
+                    return _JERSEY_MEM_CACHE
+        except Exception:
+            pass
+    return _JERSEY_MEM_CACHE
+
+
+def fetch_team_roster_jerseys(abbr: str) -> Dict[str, str]:
+    """从 ESPN 球队 Roster 获取球员球衣号映射（带 24h 本地缓存），用于补全全联盟 /injuries 缺失的球衣号"""
+    ab = normalize_abbr(abbr)
+    if not is_valid_nba_abbr(ab):
+        return {}
+    cache = _load_jersey_cache()
+    if ab in cache and isinstance(cache[ab], dict) and cache[ab]:
+        return cache[ab]
+    mapping: Dict[str, str] = {}
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=True, headers=HEADERS) as cli:
+            r = cli.get(f"{ESPN_NBA_BASE}/teams/{ab.lower()}/roster")
+            if r.status_code == 200:
+                j = r.json()
+                for ath in j.get("athletes") or []:
+                    nm = normalize_player_name(ath.get("displayName") or ath.get("fullName") or "")
+                    js = str(ath.get("jersey") or "").strip()
+                    if nm and js:
+                        mapping[nm] = js
+    except Exception:
+        pass
+    if mapping:
+        cache[ab] = mapping
+        try:
+            ensure_dirs()
+            (CACHE_DIR / "nba_jerseys_cache.json").write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    return mapping
 
 
 def _parse_injury_entry(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -439,6 +490,15 @@ def fetch_nba_game_summary(
                         seen_keys.add(key_id)
                     if key_nm:
                         seen_keys.add(key_nm)
+                # 对缺失球衣号的球员自动查球队 24h Roster 缓存补齐球衣号
+                if any(not x.get("jersey") for x in cur_list):
+                    jmap = fetch_team_roster_jerseys(ab)
+                    if jmap:
+                        for x in cur_list:
+                            if not x.get("jersey"):
+                                nm_k = normalize_player_name(x.get("name") or "")
+                                if nm_k in jmap:
+                                    x["jersey"] = jmap[nm_k]
                 injuries_by_team[ab] = cur_list
 
     injury_fetch_ok = summary_ok or league_ok
