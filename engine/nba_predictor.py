@@ -125,15 +125,16 @@ def apply_market_anchor(
     settings: Dict[str, Any],
 ) -> tuple[float, float, Dict[str, Any]]:
     """
-    v1.5 市场盘口贝叶斯锚定收缩：
-    - 无盘口时 100% 沿用纯基本面 + 体能/伤病
-    - 有赛前盘口时，将纯赛季基本面向市场隐含让分/总分适度收缩，再叠加体能/突发伤病增量，
-      并对超出合理边际的极端偏离做平滑软衰减，既防逆盘硬顶 7~8 分送独赢人头，又保留真实让分/大小分 Edge。
+    v1.6 市场盘口分级贝叶斯锚定 + 垃圾时间总分折减：
+    - 普通盘 (<10分) 锚定 0.60；中深盘 (10~15分) 锚定 0.72；超大深盘 (>=15分) 锚定 0.82，消除正则压缩假受让
+    - 预计分差 >=14 分时对总分做温和垃圾时间折减（最多 -1.8 分）
     """
     raw_margin = round(base_margin + total_delta, 2)
     raw_total = round(max(192.0, min(262.0, base_total + total_pace_adj)), 2)
 
-    w_m = float(settings.get("market_anchor_margin_weight", 0.55))
+    base_wm = float(settings.get("market_anchor_margin_weight", 0.60))
+    deep_wm = float(settings.get("deep_spread_anchor_weight", 0.72))
+    ultra_wm = float(settings.get("ultra_deep_spread_anchor_weight", 0.82))
     w_t = float(settings.get("market_anchor_total_weight", 0.55))
     d_scale = float(settings.get("market_anchor_delta_scale", 0.65))
 
@@ -145,20 +146,28 @@ def apply_market_anchor(
 
     mkt_margin = None
     applied_margin = False
+    used_wm = base_wm
     final_margin = raw_margin
     if odds_info.get("spread_home") is not None:
         mkt_margin = round(-float(odds_info["spread_home"]), 2)
-        pre_margin = (1.0 - w_m) * base_margin + w_m * mkt_margin + d_scale * total_delta
+        abs_mkt = abs(mkt_margin)
+        used_wm = ultra_wm if abs_mkt >= 15.0 else (deep_wm if abs_mkt >= 10.0 else base_wm)
+        pre_margin = (1.0 - used_wm) * base_margin + used_wm * mkt_margin + d_scale * total_delta
         dev_m = _soft_cap(pre_margin - mkt_margin, threshold=5.5, tail_slope=0.35)
         final_margin = round(mkt_margin + dev_m, 2)
         applied_margin = True
+    if abs(final_margin) < 0.05:
+        final_margin = 0.0
+
+    # 大比分分差 (>=14 分) 末节大概率进入垃圾时间，温和下调预期总分（最多 -1.8 分）
+    blowout_total_adj = round(-min(1.8, max(0.0, (abs(final_margin) - 14.0) * 0.25)), 2)
 
     mkt_total = None
     applied_total = False
-    final_total = raw_total
+    final_total = round(max(192.0, min(262.0, raw_total + blowout_total_adj)), 2)
     if odds_info.get("total_line") is not None:
         mkt_total = round(float(odds_info["total_line"]), 2)
-        pre_total = (1.0 - w_t) * base_total + w_t * mkt_total + d_scale * total_pace_adj
+        pre_total = (1.0 - w_t) * base_total + w_t * mkt_total + d_scale * total_pace_adj + blowout_total_adj
         dev_t = _soft_cap(pre_total - mkt_total, threshold=7.5, tail_slope=0.35)
         final_total = round(max(192.0, min(262.0, mkt_total + dev_t)), 2)
         applied_total = True
@@ -166,6 +175,8 @@ def apply_market_anchor(
     anchor_info = {
         "applied_margin": applied_margin,
         "applied_total": applied_total,
+        "used_margin_weight": used_wm if applied_margin else 0.0,
+        "blowout_total_adj": blowout_total_adj,
         "raw_margin": raw_margin,
         "raw_total": raw_total,
         "mkt_margin": mkt_margin,
@@ -234,8 +245,17 @@ def compute_nba_traffic_light(
         return "YELLOW", "🟡 官方伤病报告尚未核实（未采集或接口波动），暂停给绿灯稳胆，等待下次同步刷新。"
     if has_star_q and abs(final_margin) <= 6.5:
         return "YELLOW", "🟡 核心球星临场出战成疑（Questionable），胜负易被一人改变，建议等赛前 30 分钟最终名单！"
+    raw_opposite_mid = bool(
+        raw_margin is not None
+        and mkt_margin is not None
+        and (raw_margin * mkt_margin < 0)
+        and raw_gap is not None
+        and raw_gap >= 5.0
+    )
     if raw_opposite_deep and raw_gap is not None:
         return "YELLOW", f"🟡 原始基本面与机构让分分歧较大（锚定前差 {raw_gap:.1f} 分），已按盘口锚定校准，优先看受让/大小分，谨慎单买独赢。{low_odds_warn}"
+    if raw_opposite_mid and raw_gap is not None:
+        return "YELLOW", f"🟡 原始基本面与机构看好方向相反（锚定前差 {raw_gap:.1f} 分），已按盘口居中校准，降档黄灯防盲目跟单。{low_odds_warn}"
     if opposite:
         return "YELLOW", f"🟡 模型与机构在焦灼局存在轻度分歧（概率差 {diff_pct:.1f}%），属五五开硬仗，轻仓或看让分/大小分。"
     if diff_pct >= 15.0:
@@ -328,10 +348,26 @@ def compute_nba_confidence(pred: Dict[str, Any], rec_ml_odds: Optional[float] = 
         or (rec_ml_odds is None and mkt_p is not None and mkt_p >= 0.74)
     )
 
-    # 判断是否命中「💎 让分精选」或「🔥 大小分精选」（v1.5 盘口锚定收缩后等比校准阈值：让分 >=2.0 / 大小分 >=2.5）
+    # 判断是否命中「💎 让分精选」或「🔥 大小分精选」（v1.6 强化精选风控：超大深盘>=15禁弱队受让、反向受让门槛抬至2.6）
     sp_edge = float(pred.get("spread_edge") or 0.0)
     ou_edge = float(pred.get("total_edge") or 0.0)
-    is_spread_play = bool(light != "RED" and pred.get("spread_pick") and sp_edge >= 2.0)
+    sp_line_val = float(pred["spread_line"]) if pred.get("spread_line") is not None else None
+    sp_pick_val = pred.get("spread_pick")
+    is_spread_dog = False
+    is_ultra_deep_dog = False
+    spread_min_edge = 2.0
+    if sp_line_val is not None and sp_pick_val:
+        mkt_m_val = -sp_line_val
+        is_fav_pick = (mkt_m_val > 0 and sp_pick_val == "HOME_COVER") or (mkt_m_val < 0 and sp_pick_val == "AWAY_COVER")
+        is_spread_dog = (abs(mkt_m_val) > 1e-6) and (not is_fav_pick)
+        if abs(mkt_m_val) >= 15.0 and is_spread_dog:
+            is_ultra_deep_dog = True
+        anch_meta = (inj_obj or {}).get("market_anchor") or {}
+        raw_m_val = anch_meta.get("raw_margin")
+        if raw_m_val is not None and (float(raw_m_val) * mkt_m_val < 0) and abs(float(raw_m_val) - mkt_m_val) >= 4.0 and is_spread_dog:
+            spread_min_edge = 2.6
+
+    is_spread_play = bool(light != "RED" and sp_pick_val and (not is_ultra_deep_dog) and sp_edge >= spread_min_edge)
     is_total_play = bool(light != "RED" and pred.get("total_pick") and ou_edge >= 2.5)
 
     # 若是蚊子肉低赔独赢且无盘口精选，压低综合把握分防止霸占首页前排误导单买
@@ -416,6 +452,9 @@ def compute_nba_confidence(pred: Dict[str, Any], rec_ml_odds: Optional[float] = 
         "primary_market": primary_market,
         "is_spread_play": is_spread_play,
         "is_total_play": is_total_play,
+        "is_spread_dog": is_spread_dog,
+        "is_ultra_deep_dog": is_ultra_deep_dog,
+        "spread_min_edge": spread_min_edge,
         "is_ml_banker": is_ml_banker,
         "is_ml_low_odds": is_ml_low_odds,
         "rec_ml_odds": round(float(rec_ml_odds), 2) if rec_ml_odds is not None else None,
@@ -493,8 +532,13 @@ def predict_nba_game(
     elo_m = elo_to_margin(h_elo, a_elo)
 
     elo_w = float(settings.get("elo_blend_weight", 0.30))
-    base_margin = round((1.0 - elo_w) * r_margin + elo_w * elo_m, 2)
-    base_total = round(r_total, 2)
+    debias_m = float(settings.get("margin_debias_scale", 1.15))
+    drift_w = float(settings.get("recent_total_drift_weight", 0.60))
+    rec_drift = float(getattr(NBA_CACHE.ridge, "recent_total_drift", 0.0)) if NBA_CACHE.ridge else 0.0
+
+    raw_base_margin = (1.0 - elo_w) * r_margin + elo_w * elo_m
+    base_margin = round(raw_base_margin * debias_m, 2)
+    base_total = round(r_total + drift_w * rec_drift, 2)
     base_h_pts = round(0.5 * (base_total + base_margin), 2)
     base_a_pts = round(0.5 * (base_total - base_margin), 2)
 
@@ -608,7 +652,7 @@ def predict_nba_game(
         "total_line": proj["total_line"],
         "total_pick": proj["total_pick"],
         "total_edge": proj["total_edge"],
-        "injuries": injuries,
+        "injuries": {**injuries, "market_anchor": anchor_info},
         "rec_ml_odds": rec_ml_odds,
     }
     conf = compute_nba_confidence(temp_pred, rec_ml_odds=rec_ml_odds)

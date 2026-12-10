@@ -30,6 +30,7 @@ class NBARidgeModel:
         self.is_fitted = False
         self.base_pts: float = 113.5
         self.home_adv: float = 2.4
+        self.recent_total_drift: float = 0.0
         self.off_rating: Dict[str, float] = {}
         self.def_rating: Dict[str, float] = {}
         self.teams: List[str] = []
@@ -105,6 +106,13 @@ class NBARidgeModel:
         self.teams = teams
         self.off_rating = {t: round(float(off_raw[i] - off_mean), 3) for i, t in enumerate(teams)}
         self.def_rating = {t: round(float(def_raw[i] - def_mean), 3) for i, t in enumerate(teams)}
+        # 计算训练集近 14 天联盟环境总分相对岭回归截距的真实漂移（严格无未来函数，封顶 ±4.0 分）
+        rec14 = data[data["Date"] >= (ref - pd.Timedelta(days=14))]
+        if len(rec14) >= 15:
+            rec14_tot = float((rec14["HomeScore"] + rec14["AwayScore"]).mean())
+            self.recent_total_drift = round(float(np.clip(rec14_tot - 2.0 * self.base_pts, -4.0, 4.0)), 2)
+        else:
+            self.recent_total_drift = 0.0
         self.is_fitted = True
         return self
 

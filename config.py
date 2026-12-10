@@ -21,12 +21,12 @@ CBA_SITE_URL = "https://felix82430.github.io/cba-predictor/"
 FOOTBALL_SITE_URL = "https://felix82430.github.io/football-predictor/"
 NBA_SITE_URL = "https://felix82430.github.io/nba-predictor/"
 
-# 公开实盘公证期（v1.5 盘口锚定 + 让分/大小分主推定型，2026-12-08 ~ 2026-12-21 参数封冻 14 天；12-04~12-07 归档为内测调优期明牌保留）
-AUDIT_START_DATE = "2026-12-08"
-AUDIT_END_DATE = "2026-12-21"
+# 公开实盘公证期（v1.6 消除L2受让偏置+分级盘口锚定+近期总分漂移校准定型，2026-12-11 ~ 2026-12-24 封冻 14 天；12-04~12-10 归档内测调优期明牌保留）
+AUDIT_START_DATE = "2026-12-11"
+AUDIT_END_DATE = "2026-12-24"
 
 # 模型版本号
-MODEL_VERSION = "nba-v1.5"
+MODEL_VERSION = "nba-v1.6"
 
 # 默认系统设置（敏感密钥仅存本地 data/settings.json 或云端 Secrets，严禁提交到公开仓库）
 DEFAULT_SETTINGS: Dict[str, Any] = {
@@ -42,11 +42,15 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "b2b_away_penalty": 2.3,    # 客场背靠背体能扣分
     "b2b_home_penalty": 1.3,    # 主场背靠背体能扣分
     "altitude_penalty": 1.1,    # 客队做客丹佛/盐湖城高原（尤其背靠背）额外扣分
-    # v1.5 市场盘口贝叶斯锚定与蚊子肉风控参数
-    "market_anchor_margin_weight": 0.55,  # 纯基本面净胜分向市场让分盘收缩权重（防逆盘硬顶7~8分）
-    "market_anchor_total_weight": 0.55,   # 纯基本面总分向市场大小分收缩权重
-    "market_anchor_delta_scale": 0.65,    # 有盘口时体能/伤病增量折算系数（防与市场已消化信息双倍叠加）
-    "ml_min_value_odds": 1.35,            # 独赢低于此赔率视为蚊子肉，禁止进单选稳胆与配串
+    # v1.6 去偏校准、盘口分级锚定与精选风控参数（经 342 场历史回测与实盘压缩比验证）
+    "margin_debias_scale": 1.15,              # 缓解岭回归 L2 压缩造成的逢深盘机械买受让偏置
+    "recent_total_drift_weight": 0.60,        # 近 14 天联盟环境总分漂移自适应系数（消除赛季初高得分滞后）
+    "market_anchor_margin_weight": 0.60,      # 普通盘 (<10分) 向市场让分收缩权重
+    "deep_spread_anchor_weight": 0.72,        # 中深盘 (10~15分) 提高市场锚定权重
+    "ultra_deep_spread_anchor_weight": 0.82,  # 超大深盘 (>=15分) 强锚定防正则假受让
+    "market_anchor_total_weight": 0.55,       # 纯基本面总分向市场大小分收缩权重
+    "market_anchor_delta_scale": 0.65,        # 有盘口时体能/伤病增量折算系数
+    "ml_min_value_odds": 1.35,                # 独赢低于此赔率视为蚊子肉，禁止进单选稳胆与配串
     # 自动推送与守护开关
     "auto_push_enabled": True,
     "daily_push_times": ["07:30", "19:30"],

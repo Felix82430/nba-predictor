@@ -66,12 +66,15 @@ def run_nba_rolling_backtest(
         ridge = NBARidgeModel(xi=xi, alpha=alpha).fit(train_df, ref_date=day_val)
         elo_map = compute_nba_elo(train_df)
 
+        debias_m = float(settings.get("margin_debias_scale", 1.15))
+        drift_w = float(settings.get("recent_total_drift_weight", 0.60))
+        rec_drift = float(getattr(ridge, "recent_total_drift", 0.0))
         for _, row in day_grp.iterrows():
             h, a = str(row["HomeAbbr"]), str(row["AwayAbbr"])
             r_h, r_a = ridge.predict_scores(h, a)
             elo_m = elo_to_margin(elo_map.get(h, 1500.0), elo_map.get(a, 1500.0))
-            base_m = (1.0 - elo_w) * (r_h - r_a) + elo_w * elo_m
-            base_t = r_h + r_a
+            base_m = ((1.0 - elo_w) * (r_h - r_a) + elo_w * elo_m) * debias_m
+            base_t = (r_h + r_a) + drift_w * rec_drift
 
             fat = compute_nba_fatigue(
                 h, a, str(row["KickoffUTC"]), train_df,

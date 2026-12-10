@@ -218,9 +218,27 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
     audit_rows = [r for r in reviews if (r.get("kickoff_bjt") or "")[:10] >= AUDIT_START_DATE]
     beta_rows = [r for r in reviews if (r.get("kickoff_bjt") or "")[:10] < AUDIT_START_DATE]
 
-    # 精选让分 / 精选大小分专项胜率（只统计模型真正推 Edge 达标的精选单，与 v1.5 锚定阈值对齐！）
-    sp_picks = [r for r in reviews if r.get("spread_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("spread_edge") or 0) >= 2.0]
-    ou_picks = [r for r in reviews if r.get("total_hit") is not None and r.get("traffic_light") != "RED" and float(r.get("total_edge") or 0) >= 2.5]
+    # 精选让分 / 精选大小分专项胜率与真实均注盈亏（剔除红灯与 >=15 分超大深盘弱队受让）
+    def _is_ultra_deep_dog_rev(r: Dict[str, Any]) -> bool:
+        sl = r.get("spread_line")
+        sp = r.get("spread_pick")
+        if sl is None or not sp or abs(float(sl)) < 15.0:
+            return False
+        mkt_m = -float(sl)
+        is_fav = (mkt_m > 0 and sp == "HOME_COVER") or (mkt_m < 0 and sp == "AWAY_COVER")
+        return not is_fav
+
+    sp_picks = [
+        r for r in reviews
+        if r.get("spread_hit") is not None and r.get("traffic_light") != "RED"
+        and float(r.get("spread_edge") or 0) >= 2.0 and not _is_ultra_deep_dog_rev(r)
+    ]
+    ou_picks = [
+        r for r in reviews
+        if r.get("total_hit") is not None and r.get("traffic_light") != "RED"
+        and float(r.get("total_edge") or 0) >= 2.5
+    ]
+    non_red_rows = [r for r in reviews if r.get("traffic_light") != "RED"]
 
     # 赛前锁死配串核对（优先按冻结的 pick_code + line 独立判胜/负/走水，绝不因后续改单错判或把走水记黑单）
     rev_by_gid = {r["game_id"]: r for r in reviews}
@@ -347,16 +365,25 @@ def summarize_nba_reviews(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
         "green_total": len(greens),
         "green_hits": sum(1 for r in greens if r.get("ml_hit")),
         "green_acc": round(sum(1 for r in greens if r.get("ml_hit")) / len(greens), 4) if greens else None,
-        "spread_elite": {
-            "total": len(sp_picks),
-            "hits": sum(1 for r in sp_picks if r["spread_hit"] == 1),
-            "acc": round(sum(1 for r in sp_picks if r["spread_hit"] == 1) / len(sp_picks), 4),
-        } if sp_picks else None,
-        "total_elite": {
-            "total": len(ou_picks),
-            "hits": sum(1 for r in ou_picks if r["total_hit"] == 1),
-            "acc": round(sum(1 for r in ou_picks if r["total_hit"] == 1) / len(ou_picks), 4),
-        } if ou_picks else None,
+        "spread_elite": (
+            lambda plist: {
+                "total": len(sp_picks),
+                "hits": sum(1 for r in sp_picks if r["spread_hit"] == 1),
+                "acc": round(sum(1 for r in sp_picks if r["spread_hit"] == 1) / len(sp_picks), 4),
+                "profit": round(sum(plist), 1) if plist else None,
+                "roi": round(sum(plist) / (len(plist) * 100.0) * 100.0, 1) if plist else None,
+            }
+        )([r["spread_profit"] for r in sp_picks if r.get("spread_profit") is not None]) if sp_picks else None,
+        "total_elite": (
+            lambda plist: {
+                "total": len(ou_picks),
+                "hits": sum(1 for r in ou_picks if r["total_hit"] == 1),
+                "acc": round(sum(1 for r in ou_picks if r["total_hit"] == 1) / len(ou_picks), 4),
+                "profit": round(sum(plist), 1) if plist else None,
+                "roi": round(sum(plist) / (len(plist) * 100.0) * 100.0, 1) if plist else None,
+            }
+        )([r["total_profit"] for r in ou_picks if r.get("total_profit") is not None]) if ou_picks else None,
+        "non_red_summary": _agg(non_red_rows) if non_red_rows else None,
         "avg_margin_err": round(sum(float(r.get("margin_abs_err") or 0) for r in reviews) / len(reviews), 1),
         "avg_total_err": round(sum(float(r.get("total_abs_err") or 0) for r in reviews) / len(reviews), 1),
         "audit_start_date": AUDIT_START_DATE,
