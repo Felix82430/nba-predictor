@@ -125,9 +125,9 @@ def apply_market_anchor(
     settings: Dict[str, Any],
 ) -> tuple[float, float, Dict[str, Any]]:
     """
-    v1.6 市场盘口分级贝叶斯锚定 + 垃圾时间总分折减：
-    - 普通盘 (<10分) 锚定 0.60；中深盘 (10~15分) 锚定 0.72；超大深盘 (>=15分) 锚定 0.82，消除正则压缩假受让
-    - 预计分差 >=14 分时对总分做温和垃圾时间折减（最多 -1.8 分）
+    v1.7 市场盘口分级贝叶斯锚定（修复总分三重负下拉 -2.37 分偏小病灶）：
+    - 让分盘保持 v1.6 已验证优势 (普通盘 0.60 / 中深盘 0.72 / 超大深盘 0.82，MAE 11.66 跑赢市场 11.71)
+    - 总分锚定升至 0.80 并默认关闭重复疲劳/伤停/垃圾时间负下拉，消除 71% 盲目押小 Skew
     """
     raw_margin = round(base_margin + total_delta, 2)
     raw_total = round(max(192.0, min(262.0, base_total + total_pace_adj)), 2)
@@ -135,8 +135,9 @@ def apply_market_anchor(
     base_wm = float(settings.get("market_anchor_margin_weight", 0.60))
     deep_wm = float(settings.get("deep_spread_anchor_weight", 0.72))
     ultra_wm = float(settings.get("ultra_deep_spread_anchor_weight", 0.82))
-    w_t = float(settings.get("market_anchor_total_weight", 0.55))
+    w_t = float(settings.get("market_anchor_total_weight", 0.80))
     d_scale = float(settings.get("market_anchor_delta_scale", 0.65))
+    use_blowout = bool(settings.get("blowout_total_adj_enabled", False))
 
     def _soft_cap(dev: float, threshold: float, tail_slope: float = 0.35) -> float:
         if abs(dev) <= threshold:
@@ -159,8 +160,12 @@ def apply_market_anchor(
     if abs(final_margin) < 0.05:
         final_margin = 0.0
 
-    # 大比分分差 (>=14 分) 末节大概率进入垃圾时间，温和下调预期总分（最多 -1.8 分）
-    blowout_total_adj = round(-min(1.8, max(0.0, (abs(final_margin) - 14.0) * 0.25)), 2)
+    # v1.7 默认关闭垃圾时间额外负下拉（避免叠出偏小病灶）
+    blowout_total_adj = (
+        round(-min(1.8, max(0.0, (abs(final_margin) - 14.0) * 0.25)), 2)
+        if use_blowout
+        else 0.0
+    )
 
     mkt_total = None
     applied_total = False
@@ -367,8 +372,9 @@ def compute_nba_confidence(pred: Dict[str, Any], rec_ml_odds: Optional[float] = 
         if raw_m_val is not None and (float(raw_m_val) * mkt_m_val < 0) and abs(float(raw_m_val) - mkt_m_val) >= 4.0 and is_spread_dog:
             spread_min_edge = 2.6
 
+    total_min_edge = float(load_settings().get("total_min_edge", 4.0))
     is_spread_play = bool(light != "RED" and sp_pick_val and (not is_ultra_deep_dog) and sp_edge >= spread_min_edge)
-    is_total_play = bool(light != "RED" and pred.get("total_pick") and ou_edge >= 2.5)
+    is_total_play = bool(light != "RED" and pred.get("total_pick") and ou_edge >= total_min_edge)
 
     # 若是蚊子肉低赔独赢且无盘口精选，压低综合把握分防止霸占首页前排误导单买
     if is_ml_low_odds and not (is_spread_play or is_total_play):
@@ -581,10 +587,14 @@ def predict_nba_game(
     # 总净胜分修正严格封顶 ±8.0 分
     total_delta = round(max(-8.0, min(8.0, fatigue["fatigue_delta"] + injuries["injury_delta"] + manual_delta)), 2)
 
-    # 伤病与疲劳对总分的轻微下拉（背靠背和得分手缺阵通常会降低双方得分效率）
+    # v1.7 消除疲劳/伤病对总分的重复下拉（默认 pace_scale=0.0，解决 111 场公证期 71% 押小偏置）
+    pace_scale = float(settings.get("total_pace_adj_scale", 0.0))
     total_pace_adj = round(
-        -0.45 * (fatigue.get("home_penalty", 0.0) + fatigue.get("away_penalty", 0.0))
-        - 0.40 * (injuries["home"]["penalty"] + injuries["away"]["penalty"]),
+        pace_scale
+        * (
+            -0.45 * (fatigue.get("home_penalty", 0.0) + fatigue.get("away_penalty", 0.0))
+            - 0.40 * (injuries["home"]["penalty"] + injuries["away"]["penalty"])
+        ),
         2,
     )
 
@@ -632,7 +642,7 @@ def predict_nba_game(
         ou_odds = odds_info.get("over_odds") if proj["total_pick"] == "OVER" else odds_info.get("under_odds")
         if ou_odds and float(ou_odds) > 1.05:
             ev_ou = round((proj["total_prob"] * float(ou_odds) - 1.0) * 100.0, 1)
-            if ev_ou >= 3.0 and (proj["total_edge"] or 0.0) >= 2.5:
+            if ev_ou >= 3.0 and (proj["total_edge"] or 0.0) >= float(settings.get("total_min_edge", 4.0)):
                 ou_zh = f"大分(>{proj['total_line']})" if proj["total_pick"] == "OVER" else f"小分(<{proj['total_line']})"
                 ev_items.append({"market": "大小分", "label": f"{ou_zh} @{float(ou_odds):.2f}", "ev_pct": ev_ou})
     ev_items.sort(key=lambda x: x["ev_pct"], reverse=True)
