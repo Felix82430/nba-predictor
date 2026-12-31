@@ -123,11 +123,13 @@ def apply_market_anchor(
     total_pace_adj: float,
     odds_info: Dict[str, Any],
     settings: Dict[str, Any],
+    manual_delta: float = 0.0,
 ) -> tuple[float, float, Dict[str, Any]]:
     """
-    v1.7 市场盘口分级贝叶斯锚定（修复总分三重负下拉 -2.37 分偏小病灶）：
-    - 让分盘保持 v1.6 已验证优势 (普通盘 0.60 / 中深盘 0.72 / 超大深盘 0.82，MAE 11.66 跑赢市场 11.71)
-    - 总分锚定升至 0.80 并默认关闭重复疲劳/伤停/垃圾时间负下拉，消除 71% 盲目押小 Skew
+    v1.8 市场盘口分级贝叶斯锚定（彻底修复“已定价公开伤病/背靠背重复叠加”头号漏洞）：
+    - 让分盘：盘口已实时消化 ESPN 公开伤病与背靠背，默认 delta_scale=0.0 不再重复叠加造假 Edge！
+      仅人工未定价突发情报按 manual_delta_anchor_scale(0.50) 计入
+    - 总分盘：市场锚定升至 0.85，关闭重复负下拉
     """
     raw_margin = round(base_margin + total_delta, 2)
     raw_total = round(max(192.0, min(262.0, base_total + total_pace_adj)), 2)
@@ -135,8 +137,9 @@ def apply_market_anchor(
     base_wm = float(settings.get("market_anchor_margin_weight", 0.60))
     deep_wm = float(settings.get("deep_spread_anchor_weight", 0.72))
     ultra_wm = float(settings.get("ultra_deep_spread_anchor_weight", 0.82))
-    w_t = float(settings.get("market_anchor_total_weight", 0.80))
-    d_scale = float(settings.get("market_anchor_delta_scale", 0.65))
+    w_t = float(settings.get("market_anchor_total_weight", 0.85))
+    d_scale = float(settings.get("market_anchor_delta_scale", 0.0))
+    m_scale = float(settings.get("manual_delta_anchor_scale", 0.50))
     use_blowout = bool(settings.get("blowout_total_adj_enabled", False))
 
     def _soft_cap(dev: float, threshold: float, tail_slope: float = 0.35) -> float:
@@ -153,7 +156,7 @@ def apply_market_anchor(
         mkt_margin = round(-float(odds_info["spread_home"]), 2)
         abs_mkt = abs(mkt_margin)
         used_wm = ultra_wm if abs_mkt >= 15.0 else (deep_wm if abs_mkt >= 10.0 else base_wm)
-        pre_margin = (1.0 - used_wm) * base_margin + used_wm * mkt_margin + d_scale * total_delta
+        pre_margin = (1.0 - used_wm) * base_margin + used_wm * mkt_margin + d_scale * (total_delta - manual_delta) + m_scale * manual_delta
         dev_m = _soft_cap(pre_margin - mkt_margin, threshold=5.5, tail_slope=0.35)
         final_margin = round(mkt_margin + dev_m, 2)
         applied_margin = True
@@ -603,7 +606,7 @@ def predict_nba_game(
     odds_info = analyze_nba_odds_trend(odds_hist)
 
     final_margin, final_total, anchor_info = apply_market_anchor(
-        base_margin, base_total, total_delta, total_pace_adj, odds_info, settings
+        base_margin, base_total, total_delta, total_pace_adj, odds_info, settings, manual_delta=manual_delta
     )
     final_h_pts = round(0.5 * (final_total + final_margin), 1)
     final_a_pts = round(0.5 * (final_total - final_margin), 1)
